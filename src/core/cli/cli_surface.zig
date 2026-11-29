@@ -3582,6 +3582,8 @@ fn runModVerbs(alloc: Allocator, rest: []const [:0]const u8, deps: RunDeps) !Run
         .surface = .cli,
         .home = home,
     }, args);
+    // A stream that hung up ends the command as a hang-up, whatever the verb reported.
+    if (out.hungUp() or err.hungUp()) return error.TerminalHungUp;
     return switch (code) {
         0 => .handled_success,
         1 => .handled_failure,
@@ -3732,6 +3734,24 @@ test "a deps writer keeps a hang-up when a later write breaks" {
     try std.testing.expectError(error.WriteFailed, writer.emit("again"));
     try std.testing.expectEqual(@as(usize, 2), deps_writer_calls);
     try std.testing.expect(writer.hungUp());
+}
+
+test "runModVerbs returns TerminalHungUp when stdout hangs up" {
+    if (comptime build_options.libfx) return;
+    const alloc = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const home = try io_mod.dirRealpathAlloc(alloc, tmp.dir, ".");
+    defer alloc.free(home);
+
+    var env_map = try io_mod.cloneEnvironMap(alloc);
+    defer env_map.deinit();
+    try env_map.put("HOME", home);
+    io_mod.setEnvironMap(&env_map);
+    defer io_mod.resetEnvironForTest();
+
+    const rest = [_][:0]const u8{"list"};
+    try std.testing.expectError(error.TerminalHungUp, runModVerbs(alloc, &rest, .{ .write_stdout = writeStdoutHungUp }));
 }
 
 const McpCliAuthorization = struct {
