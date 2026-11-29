@@ -987,21 +987,26 @@ fn listCompletionModRootsInto(
                 .loaded => |profile| {
                     var copy = profile;
                     copy.mod_name = mod_root.mod_name;
+                    try seen.ensureUnusedCapacity(scan_arena, 1);
                     const cloned = try cloneEntry(alloc, copy);
                     errdefer freeEntry(alloc, cloned);
-                    try mod_entries.append(alloc, cloned);
-                    try seen.append(scan_arena, .{ .name = owned_name, .entry_index = mod_entries.items.len - 1 });
+                    try mod_entries.ensureUnusedCapacity(alloc, 1);
+                    mod_entries.appendAssumeCapacity(cloned);
+                    seen.appendAssumeCapacity(.{ .name = owned_name, .entry_index = mod_entries.items.len - 1 });
                 },
             }
         }
     }
 
+    // Reserve every slot before the first move, so no error can come after an
+    // entry has been moved into `entries` or freed here.
+    try entries.ensureUnusedCapacity(alloc, mod_entries.items.len);
     for (mod_entries.items, 0..) |entry, idx| {
         const keep = for (seen.items) |s| {
             if (s.entry_index == idx) break !s.clashed;
         } else false;
         if (keep) {
-            try entries.append(alloc, entry);
+            entries.appendAssumeCapacity(entry);
         } else {
             freeEntry(alloc, entry);
         }
@@ -1446,6 +1451,7 @@ fn fail(arena: Allocator, failure: *?[]const u8, comptime fmt: []const u8, args:
 }
 
 const testing = std.testing;
+const testing_allocator = @import("../shared/testing_allocator.zig");
 const testing_deadline = @import("../shared/testing_deadline.zig");
 
 test "a pipe named profile.json is found without being opened, so it cannot block a scan" {
@@ -1469,6 +1475,32 @@ test "a pipe named profile.json is found without being opened, so it cannot bloc
     const found = (try testing_deadline.callWithin(anyerror!bool, hasProfileSettings, .{ arena, agents, "pipe-prof" })) orelse
         return error.ScanBlockedOnPipe;
     try testing.expect(try found);
+}
+
+test "mod profiles are freed once when completion runs out of memory at any allocation" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try writeTestProfile(tmp.dir, "alpha/kept", "{\"description\": \"Alpha kept\"}");
+    try writeTestProfile(tmp.dir, "alpha/clashed", "{\"description\": \"Alpha clash\"}");
+    try writeTestProfile(tmp.dir, "beta/clashed", "{\"description\": \"Beta clash\"}");
+    try writeTestProfile(tmp.dir, "beta/other", "{\"description\": \"Beta other\"}");
+    const mod_roots = [_]ModRoot{
+        .{ .mod_name = "alpha", .dir = try io_mod.dirRealpathAlloc(arena, tmp.dir, "alpha") },
+        .{ .mod_name = "beta", .dir = try io_mod.dirRealpathAlloc(arena, tmp.dir, "beta") },
+    };
+    const roots: Roots = .{ .mod_roots = &mod_roots };
+    try testing.checkAllAllocationFailures(testing_allocator.no_resize, completionAllocationCase, .{roots});
+}
+
+fn completionAllocationCase(alloc: Allocator, roots: Roots) !void {
+    const result = try listForCompletion(alloc, roots);
+    defer result.deinit(alloc);
+    try testing.expect(findEntry(result.entries, "kept") != null);
+    try testing.expect(findEntry(result.entries, "other") != null);
+    try testing.expect(findEntry(result.entries, "clashed") == null);
 }
 
 fn testParse(arena: Allocator, source: Source, json: []const u8, prompt: []const u8) !Profile {
