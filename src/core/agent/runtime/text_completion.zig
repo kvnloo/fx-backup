@@ -289,6 +289,7 @@ pub const CompactorCaller = struct {
     model: []const u8,
     api_key: []const u8,
     credential_source: ?types.CredentialSource = null,
+    route: types.GatewayRoute,
     account_id: ?[]const u8 = null,
     gateway_team: ?[]const u8 = null,
     session_id: ?[]const u8 = null,
@@ -457,6 +458,7 @@ pub const CompactorCaller = struct {
                     .source = self.credential_source,
                     .account_id = self.account_id,
                     .tenant_context = self.gateway_team,
+                    .route = self.route,
                 } },
                 .session_id = self.session_id,
                 .model = self.model,
@@ -542,6 +544,7 @@ pub const CompactorCaller = struct {
             .credential = if (self.credential_source == .host_managed) .host_managed else .{ .direct = .{
                 .secret_bytes = self.api_key,
                 .source = self.credential_source,
+                .route = self.route,
                 .account_id = self.account_id,
                 .tenant_context = self.gateway_team,
             } },
@@ -680,6 +683,7 @@ test "a compactor request after the conversation sends it unchanged, then the re
     const instructions = [_]types.ChatMessage{.{ .role = .system, .content = "the agent's instructions" }};
     const history = [_]types.ChatMessage{ .{ .role = .user, .content = "fix the build" }, .{ .role = .assistant, .content = "Fixed." } };
     var summary_model: CompactorCaller = .{
+        .route = .public,
         .stream_provider = .{ .context = &fake, .stream_fn = Fake.stream },
         .provider = .gateway,
         .model = "m",
@@ -764,6 +768,7 @@ test "a compactor reply that came back whole stands after a cancel, and a cut on
     for ([_]bool{ true, false }) |whole| {
         var fake: Fake = .{ .whole = whole };
         var summary_model: CompactorCaller = .{
+            .route = .public,
             .stream_provider = .{
                 .context = &fake,
                 .stream_fn = Fake.stream,
@@ -841,6 +846,7 @@ test "a compactor request carries host-managed authority without secret bytes an
     var fake: Fake = .{};
     var pulse: Pulse = .{};
     var summary_model: CompactorCaller = .{
+        .route = .public,
         .stream_provider = .{ .context = &fake, .stream_fn = Fake.stream },
         .cooperative_transport_pulse = .{ .ctx = &pulse, .run = Pulse.run },
         .provider = .gateway,
@@ -933,6 +939,7 @@ test "a compaction request rejected with 401 is sent once more with the sign-in 
         hooks.credential_refresh_tokens = case.tokens;
         const deps = hooks.deps();
         var summary_model: CompactorCaller = .{
+            .route = .public,
             .stream_provider = .{ .context = &fake, .stream_fn = Fake.stream },
             .provider = .gateway,
             .model = "m",
@@ -972,6 +979,7 @@ test "a compaction request rejected with 401 is sent once more with the sign-in 
     hooks.credential_refresh_tokens = &.{ "stored-key", "another-key" };
     const deps = hooks.deps();
     var summary_model: CompactorCaller = .{
+        .route = .public,
         .stream_provider = .{ .context = &fake, .stream_fn = Fake.stream },
         .provider = .gateway,
         .model = "m",
@@ -1052,6 +1060,7 @@ test "a provider compaction request rejected with 401 is sent once more with the
         hooks.credential_refresh_tokens = case.tokens;
         const deps = hooks.deps();
         var summary_model: CompactorCaller = .{
+            .route = .public,
             .stream_provider = .{
                 .context = &fake,
                 .stream_fn = Fake.stream,
@@ -1160,6 +1169,7 @@ test "a provider compaction request whose effort updates a fallback refuses goes
     for (cases) |case| {
         var fake: Fake = .{ .refuses_all = case.refuses_all };
         var summary_model: CompactorCaller = .{
+            .route = .public,
             .stream_provider = .{
                 .context = &fake,
                 .stream_fn = Fake.stream,
@@ -1218,6 +1228,7 @@ test "the summary caller asks its route's stream which replies bind their reason
     };
     var unused: u8 = 0;
     var summary_model: CompactorCaller = .{
+        .route = .public,
         .stream_provider = .{ .stream_fn = Host.stream, .binds_reasoning_fn = Host.binds },
         .provider = .gateway,
         .model = "anthropic/claude-opus-5.5",
@@ -1256,6 +1267,7 @@ test "a stream provider that sets only its compaction policy counts the replies 
     };
     var unused: u8 = 0;
     var summary_model: CompactorCaller = .{
+        .route = .public,
         .stream_provider = .{ .stream_fn = Policy.stream, .provider_compaction_fn = Policy.compaction },
         .provider = .gateway,
         .model = "google/gemini-3-flash",
@@ -1318,6 +1330,7 @@ test "a marked 401 in the compactor replays once without loading a stored creden
         defer hooks.deinit();
         const deps = hooks.deps();
         var summary_model: CompactorCaller = .{
+            .route = .public,
             .stream_provider = .{ .context = &fake, .stream_fn = Fake.stream },
             .provider = model_provider.parse("local").?,
             .model = "m",
@@ -1343,6 +1356,7 @@ test "a marked 401 in the compactor replays once without loading a stored creden
         defer hooks.deinit();
         const deps = hooks.deps();
         var summary_model: CompactorCaller = .{
+            .route = .public,
             .stream_provider = .{ .context = &fake, .stream_fn = Fake.stream },
             .provider = model_provider.parse("local").?,
             .model = "m",

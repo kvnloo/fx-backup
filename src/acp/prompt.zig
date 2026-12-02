@@ -403,6 +403,7 @@ const RouteView = struct {
 const ToolSignIn = struct {
     api_key: []const u8,
     credential_source: ?types.CredentialSource,
+    gateway_route: types.GatewayRoute,
     account_id: ?[]const u8,
     gateway_team: ?[]const u8,
 };
@@ -422,6 +423,7 @@ const ModelRoute = struct {
     fast_mode: bool,
     ultrafast_mode: bool,
     credential_source: ?types.CredentialSource,
+    gateway_route: types.GatewayRoute,
     api_key: []u8,
     account_id: ?[]u8,
     gateway_team: ?[]u8,
@@ -446,6 +448,7 @@ const ModelRoute = struct {
             .fast_mode = active.fast_mode,
             .ultrafast_mode = active.ultrafast_mode,
             .credential_source = active.credential_source,
+            .gateway_route = active.gateway_route,
             .api_key = api_key,
             .account_id = account_id,
             .gateway_team = gateway_team,
@@ -1014,6 +1017,7 @@ const AcpContext = struct {
             return .{
                 .api_key = api_key,
                 .credential_source = route.credential_source,
+                .gateway_route = route.gateway_route,
                 .account_id = account_id,
                 .gateway_team = gateway_team,
             };
@@ -1022,6 +1026,7 @@ const AcpContext = struct {
         return .{
             .api_key = captured.api_key,
             .credential_source = captured.credential_source,
+            .gateway_route = captured.gateway_route,
             .account_id = captured.account_id,
             .gateway_team = captured.gateway_team,
         };
@@ -1051,6 +1056,7 @@ const AcpContext = struct {
                 .api_key = sign_in.api_key,
                 .credential_source = sign_in.credential_source,
                 .gateway_team = sign_in.gateway_team,
+                .route = sign_in.gateway_route,
                 .worker_model = route.model,
                 .gateway_retry_count = self.state.cfg.gateway_retry_count,
                 .gateway_chat_url = self.state.cfg.gateway_chat_url,
@@ -1089,6 +1095,7 @@ const AcpContext = struct {
             .agent_stream_provider = server.streamProviderFor(self.state, route.provider),
             .credential_source = sign_in.credential_source,
             .account_id = sign_in.account_id,
+            .route = sign_in.gateway_route,
             .provider = route.provider,
             .provider_capabilities = provider_capabilities,
             .oauth_transport = self.state.cfg.gateway_provider.oauth_transport,
@@ -1710,6 +1717,7 @@ fn appendMarkdownLinkClose(alloc: Allocator, out: *std.ArrayList(u8), uri: []con
 const TurnSignIn = struct {
     api_key: []u8,
     credential_source: ?types.CredentialSource,
+    gateway_route: types.GatewayRoute,
     account_id: ?[]u8,
     gateway_team: ?[]u8,
 
@@ -1735,6 +1743,7 @@ const TurnSignIn = struct {
         return .{
             .api_key = api_key,
             .credential_source = session.credential_source,
+            .gateway_route = session.gateway_route,
             .account_id = account_id,
             .gateway_team = gateway_team,
         };
@@ -1744,6 +1753,7 @@ const TurnSignIn = struct {
     fn apply(self: TurnSignIn, job: *worker_runtime.QueuedPrompt) void {
         job.api_key = self.api_key;
         job.credential_source = self.credential_source;
+        job.route = self.gateway_route;
         job.account_id = self.account_id;
         job.gateway_team = self.gateway_team;
     }
@@ -1983,6 +1993,7 @@ fn handleManualCompact(
         .model = session.model,
         .api_key = sign_in.api_key,
         .credential_source = sign_in.credential_source,
+        .route = sign_in.gateway_route,
         .account_id = sign_in.account_id,
         .gateway_team = sign_in.gateway_team,
         .session_id = session.session_id,
@@ -2458,6 +2469,8 @@ pub fn handlePromptWithInputId(
         .authorized_image_catalog = authorized_image_catalog,
         .model = session.model,
         .api_key = &.{},
+        // `sign_in.apply` below sets the key, its source and its route.
+        .route = .public,
         .provider = session.provider,
         .permission_mode = captured_permission_mode,
         .history = context_history,
@@ -2628,6 +2641,7 @@ fn maybeStartAcpTitleTask(
         .gateway_team = state.gateway_team,
         .account_id = session.account_id,
         .credential_source = session.credential_source,
+        .route = session.gateway_route,
         .reads_shared_sign_in = true,
         .stream_provider = agent_stream,
     }) catch return;
@@ -2744,6 +2758,7 @@ pub fn runSubagentChild(
     const subagent_sign_in: ToolSignIn = .{
         .api_key = route.api_key,
         .credential_source = route.credential_source,
+        .gateway_route = route.gateway_route,
         .account_id = route.account_id,
         .gateway_team = route.gateway_team,
     };
@@ -3676,6 +3691,7 @@ fn resolveModelCapabilities(
                 sign_in.api_key,
                 sign_in.gateway_team,
                 sign_in.account_id,
+                sign_in.gateway_route,
             ),
             .endpoint = ctx.state.cfg.gateway_models_path,
             .cancel_flag = &session.cancel_flag,
@@ -3712,6 +3728,7 @@ fn resolveModelOverride(
                 sign_in.api_key,
                 sign_in.gateway_team,
                 sign_in.account_id,
+                sign_in.gateway_route,
             ),
             .endpoint = ctx.state.cfg.gateway_models_path,
             .cancel_flag = &session.cancel_flag,
@@ -4475,6 +4492,7 @@ fn workspaceCaptureContext(session: *server.ActiveSessionState) ?turn_capture.Co
 
 test "an ACP session's workspace captures watch its turn cancel, not the flag a steer sets" {
     var session = server.ActiveSessionState{
+        .gateway_route = .public,
         .session_id = @constCast("session"),
         .model = @constCast("model"),
         .mode = "default",
@@ -7424,6 +7442,7 @@ test "a subagent's tool context borrows the sign-in its run already owns" {
     const sign_in = ToolSignIn{
         .api_key = "route-key",
         .credential_source = .ai_gateway_api_key,
+        .gateway_route = .public,
         .account_id = "route-account",
         .gateway_team = "route-team",
     };
@@ -7533,6 +7552,7 @@ fn initTestAcpState(alloc: Allocator, workspace_root: []const u8, mode: Permissi
 
     const cfg = testServerConfig();
     return .{
+        .gateway_route = .public,
         .alloc = alloc,
         .cfg = cfg,
         .writer = jsonrpc.Writer.init(),
@@ -7540,9 +7560,11 @@ fn initTestAcpState(alloc: Allocator, workspace_root: []const u8, mode: Permissi
         .api_key = api_key,
         .credential_source = .ai_gateway_api_key,
         .web_search_runtime = @import("../core/tooling/web_search_runtime.zig").Runtime.init(.{
+            .route = .public,
             .provider = cfg.provider_set.gateway.fx_search.?,
         }),
         .active_session = .{
+            .gateway_route = .public,
             .session_id = session_id,
             .model = model,
             .mode = "normal",
@@ -8365,10 +8387,12 @@ test "ACP prompt projection configures web search then blocks native execution" 
     provider.context = @ptrCast(&provider_state);
     provider.execute_fn = FailingWebSearchProvider.execute;
     state.web_search_runtime = web_search_runtime.Runtime.init(.{
+        .route = .public,
         .provider = provider,
     });
 
     state.web_search_runtime.configure(.{
+        .route = .public,
         .api_key = "stale-key",
         .worker_model = "stale-model",
         .gateway_retry_count = 99,
@@ -8776,6 +8800,7 @@ test "ACP turn sign-in outlives a refreshed credential the server publishes" {
     defer first.deinit(alloc);
     var job: worker_runtime.QueuedPrompt = .{
         .author = .user,
+        .route = .public,
         .prompt = &.{},
         .images = &.{},
         .model = &.{},
@@ -9021,6 +9046,7 @@ test "a report turn that yields stops as yielded and leaves its journal turn ope
 
     const agent_config = buildAgentConfig(&state, &state.active_session.?, .{ .custom_tool_guidance = "" });
     const base: worker_runtime.QueuedPrompt = .{
+        .route = .public,
         .author = .user,
         .prompt = &.{},
         .images = &.{},
@@ -9261,6 +9287,7 @@ test "ACP unanswered approval, approve path, direct call, and nested toolbox kee
                         config.toolbox_behind = &behind;
                     }
                     const job: worker_runtime.QueuedPrompt = .{
+                        .route = .public,
                         .author = .user,
                         .prompt = @constCast("run the action"),
                         .images = &.{},
@@ -9932,6 +9959,7 @@ test "ACP isManualCompactParams matches only bare text /compact on native non-jo
     if (comptime host_target.is_wasm) return error.SkipZigTest;
     const alloc = std.testing.allocator;
     var state: server.ServerState = .{
+        .gateway_route = .public,
         .alloc = alloc,
         .cfg = .{
             .default_model = "m",
@@ -9957,6 +9985,7 @@ test "ACP isManualCompactParams matches only bare text /compact on native non-jo
         .writer = undefined,
     };
     var session: server.ActiveSessionState = .{
+        .gateway_route = .public,
         .session_id = @constCast("s1"),
         .model = @constCast("test/model"),
         .api_key = @constCast(""),

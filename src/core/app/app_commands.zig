@@ -1705,6 +1705,10 @@ pub fn Handlers(comptime App: type) type {
                     app.auth.credentialSource()
                 else
                     null,
+                .route = if (comptime @hasDecl(@TypeOf(app.auth), "gatewayRoute"))
+                    app.auth.gatewayRoute()
+                else
+                    .public,
                 .tenant = app.auth.gatewayTeam(),
             };
             var snapshot = app.creditsProvider().fetch(app.alloc, input);
@@ -1733,6 +1737,7 @@ pub fn Handlers(comptime App: type) type {
                 .input = .{
                     .credential = if (queued) |credential| credential.api_key else null,
                     .credential_source = source,
+                    .route = if (queued) |credential| credential.route else app.auth.gatewayRoute(),
                     .tenant = if (queued) |credential| credential.gateway_team else null,
                 },
                 .renewal = renewal,
@@ -1957,6 +1962,7 @@ test "workspace mutation admission rejects queue-zero processing gap" {
 
     try app.agent().worker.enqueuePrompt(alloc, .{
         .author = .user,
+        .route = .public,
         .prompt = try alloc.dupe(u8, "active turn"),
         .images = &.{},
         .model = try alloc.dupe(u8, "test-model"),
@@ -2010,6 +2016,7 @@ test "workspace list refresh waits for an idle turn" {
     app.agent().stream.active = false;
     try app.agent().worker.enqueuePrompt(alloc, .{
         .author = .user,
+        .route = .public,
         .prompt = try alloc.dupe(u8, "active turn"),
         .images = &.{},
         .model = try alloc.dupe(u8, "test-model"),
@@ -3085,7 +3092,7 @@ const TokenPassReplyFakeApp = struct {
     fn startLookup(self: *TokenPassReplyFakeApp) !void {
         try std.testing.expectEqual(credits_lookup.Start.started, try self.credits_lookup.start(
             self.creditsProvider(),
-            .{ .credential = null, .tenant = null },
+            .{ .route = .public, .credential = null, .tenant = null },
             null,
             self.model_cache.token_pass_epoch,
         ));

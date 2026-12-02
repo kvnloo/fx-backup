@@ -1549,6 +1549,7 @@ pub const ProviderPreparation = struct {
         provider: gateway_provider.CreditsProvider,
         credential: ?[]const u8,
         credential_source: credentials.Source,
+        route: types.GatewayRoute,
         tenant: ?[]const u8,
         cancel_flag: *std.atomic.Value(bool),
         done: std.atomic.Value(bool) = .init(false),
@@ -1558,6 +1559,7 @@ pub const ProviderPreparation = struct {
             task.snapshot = task.provider.fetch(task.alloc, .{
                 .credential = task.credential,
                 .credential_source = task.credential_source,
+                .route = task.route,
                 .tenant = task.tenant,
                 .cancel_flag = task.cancel_flag,
             });
@@ -1594,6 +1596,7 @@ pub const ProviderPreparation = struct {
                 self.credential.?.token,
                 self.credential.?.gatewayTeam(),
                 self.credential.?.accountId(),
+                self.credential.?.gatewayRoute(),
             );
 
         var credits_task: TeamCreditsTask = undefined;
@@ -1607,6 +1610,7 @@ pub const ProviderPreparation = struct {
                             .provider = credits_provider,
                             .credential = credential.token,
                             .credential_source = credential.source,
+                            .route = credential.gatewayRoute(),
                             .tenant = credential.gatewayTeam(),
                             .cancel_flag = &self.credits_cancel,
                         };
@@ -2582,6 +2586,7 @@ pub const GatewayCredential = struct {
     api_key: ?[]const u8,
     gateway_team: ?[]const u8,
     source: credentials.Source,
+    route: types.GatewayRoute,
     /// The fx login account, when the credential carries one.
     account: ?[]const u8 = null,
     /// The fx login team's slug, for display.
@@ -2838,6 +2843,7 @@ pub const Runtime = struct {
             .api_key = null,
             .gateway_team = null,
             .source = .host_managed,
+            .route = .public,
         };
         const credential = self.selected_credential orelse return null;
         if (credential.needsRefreshAt(now_ms)) {
@@ -2851,6 +2857,7 @@ pub const Runtime = struct {
             .api_key = credential.token,
             .gateway_team = credential.gatewayTeam(),
             .source = credential.source,
+            .route = credential.gatewayRoute(),
             .account = credential.account_id,
             .team_slug = credential.team_slug,
         };
@@ -2922,6 +2929,12 @@ pub const Runtime = struct {
         if (self.auth_mode == .host_managed) return .host_managed;
         const credential = self.selected_credential orelse return null;
         return credential.source;
+    }
+
+    pub fn gatewayRoute(self: *const Self) types.GatewayRoute {
+        if (self.auth_mode == .host_managed) return .public;
+        const credential = self.selected_credential orelse return .public;
+        return credential.gatewayRoute();
     }
 
     pub fn accountId(self: *const Self) ?[]const u8 {

@@ -158,6 +158,7 @@ pub const Context = struct {
     agent_stream_provider: agent_stream_provider.Provider = agent_stream_provider.unavailable_provider,
     gateway_team: ?[]const u8 = null,
     credential_source: ?types.CredentialSource = null,
+    route: types.GatewayRoute,
     account_id: ?[]const u8 = null,
     provider: model_provider.ProviderId = .gateway,
     provider_capabilities: provider_set.Bundle.Capabilities = .{
@@ -375,6 +376,7 @@ pub const Context = struct {
         return permission_auto_classifier.Classifier.withProvider(provider, .{
             .credential = self.api_key,
             .credential_source = self.credential_source,
+            .route = self.route,
             .account_id = self.account_id,
             .tenant = self.gateway_team,
             .endpoint = self.gateway_chat_url,
@@ -2417,6 +2419,7 @@ fn executeVisionRequest(
         .stream_provider = state.runtime.agent_stream_provider,
         .api_key = state.runtime.api_key,
         .credential_source = state.runtime.credential_source,
+        .route = state.runtime.route,
         .gateway_team = state.runtime.gateway_team,
         .session_id = state.runtime.lifecycle_scope.session_id,
         .retry_count = state.runtime.gateway_retry_count,
@@ -3758,6 +3761,7 @@ const TestRuntime = struct {
 
     fn context(self: *TestRuntime) Context {
         return .{
+            .route = .public,
             .workspace_root = self.workspace_root,
             .ignored_list_entries = self.ignored_list_entries,
             .max_list_entries = 100,
