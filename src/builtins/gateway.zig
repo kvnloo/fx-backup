@@ -754,7 +754,7 @@ fn streamAgentCompletion(
             error.SubscriptionCredentialCannotAuthorizeGateway,
         );
     }
-    const route = request.credential.gatewayRoute();
+    const route = gateway_route.agreed(request.credential.gatewayRoute(), credential_source == .gateway_endpoint);
     var chat_url_buf: [gateway_route.max_url_bytes]u8 = undefined;
     const chat_url = gateway_route.url(&route, .chat, agentChatUrl(), &chat_url_buf) catch |err|
         return agent_stream_provider_contract.failResult(err);
@@ -883,7 +883,8 @@ fn fetchCredits(
         return creditsErrorSnapshot(alloc, "AI Gateway credits are unavailable for a Gemini API key.");
     }
     var base_buf: [gateway_route.max_url_bytes]u8 = undefined;
-    const base = gateway_route.url(&input.route, .base, gateway_client.gatewayBaseUrl(), &base_buf) catch {
+    const route = gateway_route.agreed(input.route, input.credential_source == .gateway_endpoint);
+    const base = gateway_route.url(&route, .base, gateway_client.gatewayBaseUrl(), &base_buf) catch {
         return creditsErrorSnapshot(alloc, "failed to fetch credits from gateway");
     };
     var local_cancel = std.atomic.Value(bool).init(false);
@@ -891,7 +892,7 @@ fn fetchCredits(
         alloc,
         input.credential,
         input.tenant,
-        .{ .url = base, .url_is_final = input.route == .endpoint },
+        .{ .url = base, .url_is_final = route == .endpoint },
         input.cancel_flag orelse &local_cancel,
         gateway_client.fetchGatewayGetResultCancellable,
         gateway_client.sleepGatewayRetry,
@@ -1439,7 +1440,8 @@ pub fn executeGatewayWorker(
     defer alloc.free(payload);
 
     var chat_url_buf: [gateway_route.max_url_bytes]u8 = undefined;
-    const chat_url = try gateway_route.url(&config.route, .chat, config.chat_url, &chat_url_buf);
+    const route = gateway_route.agreed(config.route, config.credential_source == .gateway_endpoint);
+    const chat_url = try gateway_route.url(&route, .chat, config.chat_url, &chat_url_buf);
     var delivery = gateway_client.DeliveryCertainty.init();
     const provider_tool_name = try selectedToolName(request.backend);
     var stream = try config.stream_fn(
@@ -1450,7 +1452,7 @@ pub fn executeGatewayWorker(
         config.model,
         @max(config.retry_count, 1),
         chat_url,
-        config.route == .endpoint,
+        route == .endpoint,
         payload,
         provider_tool_name,
         deadline,
@@ -2932,7 +2934,7 @@ fn fetchModelCatalogResponse(
         return .{ .http_status = .unauthorized };
     }
 
-    const route = access.gatewayRoute();
+    const route = gateway_route.agreed(access.gatewayRoute(), access.credentialSource() == .gateway_endpoint);
     var base_buf: [gateway_route.max_url_bytes]u8 = undefined;
     const base = try gateway_route.url(&route, .base, modelCatalogBaseUrl(io_mod.getenv(gateway_base_url.env_name)), &base_buf);
 
@@ -4202,7 +4204,7 @@ test "the catalog goes to an endpoint route past the test hook, and nowhere for 
     ));
     try std.testing.expectError(error.GatewayRouteUnavailable, fetchModelCatalogResponse(
         alloc,
-        credentials.catalogAccessForCredential(.ai_gateway_api_key, "endpoint-key", null, .unavailable),
+        credentials.catalogAccessForCredential(.gateway_endpoint, "endpoint-key", null, .unavailable),
         models_path,
         null,
         null,
@@ -4211,7 +4213,7 @@ test "the catalog goes to an endpoint route past the test hook, and nowhere for 
 
     const result = try fetchModelCatalogResponse(
         alloc,
-        credentials.catalogAccessForCredential(.ai_gateway_api_key, "endpoint-key", null, try fixtureRoute(&fixture)),
+        credentials.catalogAccessForCredential(.gateway_endpoint, "endpoint-key", null, try fixtureRoute(&fixture)),
         models_path,
         null,
         null,
@@ -4237,9 +4239,14 @@ test "credits go to an endpoint route past the test hook, and nowhere for an una
         defer snapshot.deinit(alloc);
         try std.testing.expectEqualStrings("failed to fetch credits from gateway", snapshot.err_message.?);
     }
+    // An endpoint route on a credential that is not the gateway endpoint
+    // disagrees with its source and goes nowhere either.
+    var disagreeing = fetchCredits(null, alloc, .{ .credential = "endpoint-key", .credential_source = .ai_gateway_api_key, .route = try fixtureRoute(&fixture), .tenant = null });
+    defer disagreeing.deinit(alloc);
+    try std.testing.expectEqualStrings("failed to fetch credits from gateway", disagreeing.err_message.?);
     try std.testing.expect(fixture.requestLine() == null);
 
-    var snapshot = fetchCredits(null, alloc, .{ .credential = "endpoint-key", .route = try fixtureRoute(&fixture), .tenant = null });
+    var snapshot = fetchCredits(null, alloc, .{ .credential = "endpoint-key", .credential_source = .gateway_endpoint, .route = try fixtureRoute(&fixture), .tenant = null });
     defer snapshot.deinit(alloc);
     try expectFixtureRequest(&fixture, "GET " ++ credits_path ++ " ");
 }
@@ -4265,7 +4272,7 @@ test "chat goes to an endpoint route past the test hook, and nowhere for an unav
     const ChatRequest = struct {
         fn of(route: shared_types.GatewayRoute, cancel: *std.atomic.Value(bool), d: *agent_stream_provider_contract.DeliveryCertainty, e: *agent_stream_provider_contract.AttemptEvidence) agent_stream_provider_contract.ModelRequest {
             return .{
-                .credential = .{ .direct = .{ .secret_bytes = "endpoint-key", .source = .ai_gateway_api_key, .route = route } },
+                .credential = .{ .direct = .{ .secret_bytes = "endpoint-key", .source = .gateway_endpoint, .route = route } },
                 .model = "provider/model",
                 .retry_count = 1,
                 .prepared_request_body = "{}",
@@ -4311,7 +4318,7 @@ test "web search goes to an endpoint route past the test hook, and nowhere for a
     const request: Request = .{ .backend = exa_search_backend_id, .query = "zig", .max_results = 1, .cancel_flag = &cancel_flag };
     try std.testing.expectError(error.GatewayRouteUnavailable, executeGatewayWorker(alloc, .{
         .api_key = "endpoint-key",
-        .credential_source = .ai_gateway_api_key,
+        .credential_source = .gateway_endpoint,
         .route = .unavailable,
         .model = "provider/model",
         .retry_count = 1,
@@ -4321,7 +4328,7 @@ test "web search goes to an endpoint route past the test hook, and nowhere for a
 
     if (executeGatewayWorker(alloc, .{
         .api_key = "endpoint-key",
-        .credential_source = .ai_gateway_api_key,
+        .credential_source = .gateway_endpoint,
         .route = try fixtureRoute(&fixture),
         .model = "provider/model",
         .retry_count = 1,

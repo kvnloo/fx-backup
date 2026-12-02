@@ -755,6 +755,7 @@ pub fn executeToolCall(
     call: ToolCall,
 ) !ToolExecutionResult {
     return executeToolCallAuthorized(ctx, .{
+        .credential = .{ .direct = .{ .route = .public } },
         .call_allocator = arena,
         .result_allocator = arena,
         .call = call,
@@ -1154,6 +1155,9 @@ fn checkNestedCall(ctx: Context, arena: Allocator, call: ToolCall, mcp: ?tool_mc
         .pending_assistant = .{ .role = .assistant, .tool_calls = try arena.dupe(ToolCall, &.{call}) },
         .target_call_id = call.id,
         .origin = if (ctx.lifecycle_scope.kind == .subagent) .subagent else .root,
+        // The reviewer reads its credential from the classifier's provider
+        // input, not from the turn.
+        .credential = .{ .direct = .{ .route = .unavailable } },
         .trusted_root_context = auto_classifier_context.rootUserRequestContext(ctx.root_user_intent_context) orelse "",
         .current_turn_untrusted_messages = ctx.current_turn_messages,
     };
@@ -3680,6 +3684,7 @@ const test_review_root_messages = [_][]const u8{"test root request"};
 
 fn testReviewTurn() permission_auto_classifier.ReviewTurnContext {
     return .{
+        .credential = .{ .direct = .{ .route = .public } },
         .model = "openai/gpt-5",
         .pending_assistant = .{ .role = .assistant, .tool_calls = &test_review_calls },
         .target_call_id = "test-review",
@@ -3867,6 +3872,7 @@ fn executeTestRunCommand(
     const terminal_call = try terminalExecCallForTest(arena, call);
     const command_ctx = try tool_admission.runCommandContext(ctx.admissionInput(), arena, terminal_call);
     return executeToolCallAuthorized(ctx, .{
+        .credential = .{ .direct = .{ .route = .public } },
         .call_allocator = arena,
         .result_allocator = arena,
         .call = terminal_call,
@@ -3921,6 +3927,7 @@ test "registered terminal exec preserves invalid execution authority error" {
     try std.testing.expectError(
         error.InvalidRunCommandExecutionAuthority,
         executeToolCallAuthorized(ctx, .{
+            .credential = .{ .direct = .{ .route = .public } },
             .call_allocator = arena,
             .result_allocator = arena,
             .call = call,
@@ -4476,6 +4483,7 @@ test "context-off dispatch hints shell for unknown bash and reports unknown foo 
     defer rt.deinit(std.testing.allocator);
 
     const bash_result = try executeToolCallAuthorized(rt.context(), .{
+        .credential = .{ .direct = .{ .route = .public } },
         .call_allocator = arena,
         .result_allocator = arena,
         .call = .{ .id = "bash-call", .name = "bash", .arguments_json = "{\"command\":\"echo hi\"}" },
@@ -4490,6 +4498,7 @@ test "context-off dispatch hints shell for unknown bash and reports unknown foo 
     try std.testing.expectEqualStrings("Unsupported tool: bash. Use shell instead.", bash_result.model_output);
 
     const foo_result = try executeToolCallAuthorized(rt.context(), .{
+        .credential = .{ .direct = .{ .route = .public } },
         .call_allocator = arena,
         .result_allocator = arena,
         .call = .{ .id = "foo-call", .name = "foo", .arguments_json = "{}" },
@@ -4504,6 +4513,7 @@ test "context-off dispatch hints shell for unknown bash and reports unknown foo 
     try std.testing.expectEqualStrings("Unsupported tool: foo", foo_result.model_output);
 
     const mcp_result = try executeToolCallAuthorized(rt.context(), .{
+        .credential = .{ .direct = .{ .route = .public } },
         .call_allocator = arena,
         .result_allocator = arena,
         .call = .{ .id = "mcp-call", .name = "mcp_other", .arguments_json = "{}" },
@@ -4518,6 +4528,7 @@ test "context-off dispatch hints shell for unknown bash and reports unknown foo 
     try expectContains(mcp_result.model_output, "mcp_other is not one of the tools in this request. Open it with toolbox");
 
     const behind_result = try executeToolCallAuthorized(rt.context(), .{
+        .credential = .{ .direct = .{ .route = .public } },
         .call_allocator = arena,
         .result_allocator = arena,
         .call = .{ .id = "behind-call", .name = "install_skill", .arguments_json = "{\"source\":\"/tmp/skills\",\"skill\":\"workflow\"}" },
@@ -4649,6 +4660,7 @@ const FullQuestionBatchExecution = struct {
 
     fn run(self: *FullQuestionBatchExecution) void {
         self.result = executeToolCallAuthorized(self.ctx, .{
+            .credential = .{ .direct = .{ .route = .public } },
             .call_allocator = self.arena,
             .result_allocator = self.arena,
             .call = self.call,
@@ -4772,6 +4784,7 @@ test "ask_user_question execution uses supplied registry entry and interactive h
     var rt = TestRuntime{ .tool_registry = registry };
     defer rt.deinit(alloc);
     const result = try executeToolCallAuthorized(rt.context(), .{
+        .credential = .{ .direct = .{ .route = .public } },
         .call_allocator = arena,
         .result_allocator = arena,
         .call = call,
@@ -4786,6 +4799,7 @@ test "ask_user_question execution uses supplied registry entry and interactive h
 
     rt.worker.requestCancel();
     try std.testing.expectError(error.Cancelled, executeToolCallAuthorized(rt.context(), .{
+        .credential = .{ .direct = .{ .route = .public } },
         .call_allocator = arena,
         .result_allocator = arena,
         .call = call,
@@ -4869,6 +4883,7 @@ test "terminal exec execution uses supplied registry entry" {
     const ctx = rt.context();
     const command_ctx = try tool_admission.runCommandContext(ctx.admissionInput(), arena, call);
     const result = try executeToolCallAuthorized(ctx, .{
+        .credential = .{ .direct = .{ .route = .public } },
         .call_allocator = arena,
         .result_allocator = arena,
         .call = call,
@@ -5324,6 +5339,7 @@ test "the startup-file check of a failed run leaves nothing in the call's alloca
     defer turn.deinit();
     // The agent loop passes its turn's arena as a shell call's allocator.
     const result = try executeToolCallAuthorized(ctx, .{
+        .credential = .{ .direct = .{ .route = .public } },
         .call_allocator = turn.allocator(),
         .result_allocator = result_arena,
         .call = call,
@@ -6059,6 +6075,7 @@ test "file mutation lifecycle decodes each call at most once" {
     };
     defer rt.deinit(alloc);
     const applied = try executeToolCallAuthorized(rt.context(), .{
+        .credential = .{ .direct = .{ .route = .public } },
         .call_allocator = call_arena,
         .result_allocator = result_arena,
         .call = committed_call,
@@ -7371,6 +7388,7 @@ test "run_command post-spawn cancellation returns structured evidence in every m
         },
     );
     const retry = try executeToolCallAuthorized(retry_ctx, .{
+        .credential = .{ .direct = .{ .route = .public } },
         .call_allocator = arena,
         .result_allocator = arena,
         .call = .{
@@ -8356,6 +8374,7 @@ test "MCP execution gives the transport the child's view and the expected genera
     tool_ctx.mcp_access = .{ .scoped = .{ .captured = &captured } };
     const integrations = [_][]const u8{"mcp_fs_read"};
     const result = try executeToolCallAuthorized(tool_ctx, .{
+        .credential = .{ .direct = .{ .route = .public } },
         .call_allocator = alloc,
         .result_allocator = alloc,
         .call = .{
@@ -8914,6 +8933,7 @@ fn executeVisionForTest(
     catalog: []const types.ImageAttachment,
 ) !ToolExecutionResult {
     return executeToolCallAuthorized(rt.context(), .{
+        .credential = .{ .direct = .{ .route = .public } },
         .call_allocator = alloc,
         .result_allocator = alloc,
         .call = .{ .id = "vision-call", .name = "vision", .arguments_json = args_json },
@@ -8968,6 +8988,7 @@ fn executeVisionPathTargetsForTest(
     targets: []const command_admission.VisionPathExecutionTarget,
 ) !ToolExecutionResult {
     return executeToolCallAuthorized(rt.context(), .{
+        .credential = .{ .direct = .{ .route = .public } },
         .call_allocator = alloc,
         .result_allocator = alloc,
         .call = .{ .id = "vision-call", .name = "vision", .arguments_json = args_json },
@@ -9826,6 +9847,7 @@ fn nestedBridgeStatus(rt: *TestRuntime, grants: []const PermissionGrant, tool: [
     var held = HeldShellCall{
         .ctx = ctx,
         .request = .{
+            .credential = .{ .direct = .{ .route = .public } },
             .call_allocator = call_arena.allocator(),
             .result_allocator = call_arena.allocator(),
             .call = call,

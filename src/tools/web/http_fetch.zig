@@ -3,6 +3,7 @@ const builtin = @import("builtin");
 const build_options = @import("build_options");
 const debug_trace = @import("../../core/shared/debug_trace.zig");
 const io_mod = @import("../../core/shared/io.zig");
+const net_connect = @import("../../core/shared/net_connect.zig");
 const open_job = @import("../../core/shared/open_job.zig");
 const tls_roots = @import("../../core/shared/tls_roots.zig");
 const test_markers = @import("../../core/shared/test_markers.zig");
@@ -1385,6 +1386,7 @@ fn readChunkedTrailers(reader: *BodyReader, alloc: Allocator) !void {
 
 fn connectPinned(address: IpAddress, options: FetchOptions) !posix.fd_t {
     try checkControl(options);
+    try net_connect.checkEgress(&address);
     const family: posix.sa_family_t = switch (address) {
         .ip4 => posix.AF.INET,
         .ip6 => posix.AF.INET6,
