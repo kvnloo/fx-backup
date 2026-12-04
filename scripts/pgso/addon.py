@@ -74,7 +74,10 @@ TRAINING = (
 # The size passes of ir_size.py that apply to a library: zero-fill-globals
 # needs a `main` to store its bytes from, and the addon has none.
 SIZE_PASSES: tuple[str, ...] = ("sparse-constants", "overlay-constants", "compact-error-names", "cold-memops")
-CODEGEN_FLAGS: tuple[str, ...] = ()
+# LLVM runs the machine outliner on size-compiled AArch64 code by default. On
+# the addon it cost up to 10% speed and moved frame-record setups out of the
+# functions that crash reports and profilers walk (scripts/pgso/README.md).
+CODEGEN_FLAGS: tuple[str, ...] = ("-enable-machine-outliner=never",)
 
 SPEED_LIMIT_RATIO = 1.10
 MEASURE_ROUNDS = 12
