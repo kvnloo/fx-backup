@@ -388,14 +388,14 @@ def main():
     if args.train_only:
         return
     native = spike.out / "native.profdata"
-    spike.build_variant("pu", native, "native")
-    spike.build_variant("pu-size", native, "native", size=True, cold_memops=True)
-    spike.build_variant("pu-size-nocm", native, "native", size=True)
+    never = ("-enable-machine-outliner=never",)
     if spike.arm64:
-        spike.build_variant("pu-nomo", native, "native", llc_flags=("-enable-machine-outliner=never",))
-    spike.build_variant("pu-tests", spike.out / "tests.profdata", "tests")
-    if args.cross_profile:
-        spike.build_variant("pu-cross", pathlib.Path(args.cross_profile).resolve(), "cross")
+        # LLVM's default code generation, which outlines the size-compiled AArch64 code.
+        spike.build_variant("pu", native, "native")
+    spike.build_variant("pu-nomo", native, "native", llc_flags=never)
+    spike.build_variant("pu-nomo-size", native, "native", size=True, cold_memops=True, llc_flags=never)
+    spike.build_variant("pu-nomo-size-nocm", native, "native", size=True, llc_flags=never)
+    spike.build_variant("pu-nomo-tests", spike.out / "tests.profdata", "tests", llc_flags=never)
     (spike.out / "v/control-b").mkdir(parents=True, exist_ok=True)
     shutil.copyfile(spike.out / "control/libfx.node", spike.out / "v/control-b/libfx.node")
     names = ["control", "control-b"] + [p.name for p in sorted((spike.out / "v").iterdir()) if p.name != "control-b"]

@@ -13,34 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  train:
-    name: Train linux-x64
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: "24"
-
-      - id: tools
-        uses: ./.github/actions/setup-pgso
-        with:
-          zig: "true"
-          llvm: "true"
-
-      - name: Train on linux-x64
-        run: python3 scripts/pgso/addon_spike.py --platform linux-x64 --llvm-bin "${{ steps.tools.outputs.llvm-bin }}" --out "$RUNNER_TEMP/spike" --train-only
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: linux-x64-profile
-          path: ${{ runner.temp }}/spike/native.profdata
-          if-no-files-found: error
-
   measure:
-    needs: train
     name: Measure ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
@@ -48,6 +21,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - platform: linux-x64
+            runner: ubuntu-24.04
+          - platform: linux-arm64
+            runner: ubuntu-24.04-arm
           - platform: darwin-x64
             runner: macos-15-intel
           - platform: darwin-arm64
@@ -65,19 +42,9 @@ jobs:
           zig: "true"
           llvm: "true"
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: linux-x64-profile
-          path: ${{ runner.temp }}/cross
-
       - name: Build, check, and time the candidates
         shell: bash
-        run: |
-          cross=()
-          if [ "${{ matrix.platform }}" != linux-x64 ]; then
-            cross=(--cross-profile "$RUNNER_TEMP/cross/native.profdata")
-          fi
-          python3 scripts/pgso/addon_spike.py --platform "${{ matrix.platform }}" --llvm-bin "${{ steps.tools.outputs.llvm-bin }}" --out "$RUNNER_TEMP/spike" --rounds 12 "${cross[@]}"
+        run: python3 scripts/pgso/addon_spike.py --platform "${{ matrix.platform }}" --llvm-bin "${{ steps.tools.outputs.llvm-bin }}" --out "$RUNNER_TEMP/spike" --rounds 12
 
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
