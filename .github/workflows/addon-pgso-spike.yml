@@ -55,6 +55,10 @@ jobs:
           cp "$RUNNER_TEMP/addon/control/libfx.node" "$RUNNER_TEMP/control-copy.node"
           python3 -m scripts.pgso.addon measure --control "$RUNNER_TEMP/addon/control/libfx.node" --candidate "$RUNNER_TEMP/control-copy.node" --output-dir "$RUNNER_TEMP/addon-aa"
 
+      - name: Measure the ReleaseSafe build against a copy of itself again
+        continue-on-error: true
+        run: python3 -m scripts.pgso.addon measure --control "$RUNNER_TEMP/addon/control/libfx.node" --candidate "$RUNNER_TEMP/control-copy.node" --output-dir "$RUNNER_TEMP/addon-aa2"
+
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -67,4 +71,7 @@ jobs:
             ${{ runner.temp }}/addon/candidate/libfx.node
             ${{ runner.temp }}/addon-speed/manifest.json
             ${{ runner.temp }}/addon-aa/manifest.json
+            ${{ runner.temp }}/addon-speed/logs
+            ${{ runner.temp }}/addon-aa/logs
+            ${{ runner.temp }}/addon-aa2
           if-no-files-found: warn

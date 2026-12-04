@@ -88,7 +88,7 @@ SPEED_LIMIT_RATIO = 1.10
 # Many short alternating blocks, as the fx startup gate uses, so a slow moment
 # of a shared runner lands on both addons instead of one addon's tail.
 MEASURE_ROUNDS = 40
-WARM_SAMPLES = 100
+WARM_SAMPLES = 1000
 STREAM_SAMPLES = 100
 CAPACITY_AGENTS = 25
 
