@@ -36,8 +36,8 @@ def build_variant(tools, paths, compile_argv, name, spec):
         addon._run(tools, (tools.llvm("opt"), "-passes=globaldce,verify", current, "-o", out), paths, f"{name}-cleanup")
         current = out
     obj = folder / "c.o"
-    # compile_object passes -O=2 first; a later -O wins.
-    addon.compile_object(tools, paths, current, obj, (*addon.CODEGEN_FLAGS, *spec.get("llc", ())), f"{name}-object")
+    level = spec.get("llc", ("-O=2",))
+    addon._run(tools, (tools.llvm("llc"), "-filetype=obj", *level, "-relocation-model=pic", *addon.CODEGEN_FLAGS, current, "-o", obj), paths, f"{name}-object")
     addon.run_checked(addon.link_argv(compile_argv, obj, folder / "libfx.node"), cwd=addon.REPO_ROOT, env=None,
                       timeout_s=900, log_path=paths.logs / f"{name}-link.json", require_empty_stderr=True)
     for item in folder.glob("*.bc"):
