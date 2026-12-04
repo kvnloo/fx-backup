@@ -111,6 +111,8 @@ class Spike:
         self.llvm = pathlib.Path(args.llvm_bin).resolve()
         self.libllvm = self.llvm.parent / "lib" / ("libLLVM.dylib" if sys.platform == "darwin" else "libLLVM.so")
         self.zig_cache = self.out / "zc"
+        # Darwin's continuous mode needs a page-aligned counter section, which Zig's linker does not give.
+        self.raw_name = "%m-%p.profraw" if sys.platform == "darwin" else "%m-%p-%c.profraw"
         self.results: dict = {"platform": self.platform, "target": self.target, "host": platform.platform(), "variants": {}}
 
     def tool(self, name: str) -> pathlib.Path:
@@ -168,7 +170,7 @@ class Spike:
         log("== instrumented addon")
         raw = self.out / "raw"
         raw.mkdir(parents=True, exist_ok=True)
-        run((self.tool("opt"), *GENERATION_FLAGS, f"-profile-file={raw / 'default-%m-%p-%c.profraw'}",
+        run((self.tool("opt"), *GENERATION_FLAGS, f"-profile-file={raw / ('default-' + self.raw_name)}",
              self.out / "addon.oh.bc", "-o", self.out / "instr.bc"), capture=True)
         run((self.tool("llc"), "-filetype=obj", "-O=2", "-relocation-model=pic", self.out / "instr.bc", "-o", self.out / "instr.o"), capture=True)
         (self.out / "instr.bc").unlink()
@@ -187,7 +189,7 @@ class Spike:
         for name, argv, extra in SCENARIOS:
             folder = raw / name
             folder.mkdir(parents=True, exist_ok=True)
-            env = {**os.environ, "FX_SOUND": "0", "LLVM_PROFILE_FILE": str(folder / "%m-%p-%c.profraw"), **extra}
+            env = {**os.environ, "FX_SOUND": "0", "LLVM_PROFILE_FILE": str(folder / self.raw_name), **extra}
             started = time.monotonic()
             result = run(argv, env=env, capture=True, check=False)
             count = len(list(folder.glob("*.profraw")))
