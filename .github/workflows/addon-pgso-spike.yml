@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: addon-pgso-spike
+  group: addon-pgso-spike-darwin-x64
   cancel-in-progress: true
 
 jobs:
@@ -23,8 +23,6 @@ jobs:
         include:
           - platform: darwin-x64
             runner: macos-15-intel
-          - platform: darwin-arm64
-            runner: macos-15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
