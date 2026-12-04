@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: addon-pgso-spike
+  group: addon-pgso-spike-diag2
   cancel-in-progress: true
 
 jobs:
@@ -40,7 +40,7 @@ jobs:
           llvm: "true"
 
       - name: Find which step slows the addon
-        run: python3 scripts/pgso/addon_diag.py --llvm-bin "${{ steps.tools.outputs.llvm-bin }}" --output-dir "$RUNNER_TEMP/addon" --target-flags "${{ matrix.target_flags }}" --rounds 20
+        run: python3 scripts/pgso/addon_diag2.py --llvm-bin "${{ steps.tools.outputs.llvm-bin }}" --output-dir "$RUNNER_TEMP/addon" --target-flags "${{ matrix.target_flags }}" --rounds 20
 
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
