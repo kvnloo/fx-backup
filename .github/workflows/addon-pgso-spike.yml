@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: addon-pgso-spike-diag3
+  group: addon-pgso-spike-final
   cancel-in-progress: true
 
 jobs:
@@ -21,11 +21,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: darwin-x64
-            runner: macos-15-intel
-          - platform: linux-x64
-            runner: ubuntu-24.04
-            target_flags: -Dtarget=x86_64-linux-gnu.2.34 -Dcpu=baseline
+          - platform: darwin-arm64
+            runner: macos-15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -39,15 +36,24 @@ jobs:
           zig: "true"
           llvm: "true"
 
-      - name: Find which step slows the addon
-        run: python3 scripts/pgso/addon_diag.py --llvm-bin "${{ steps.tools.outputs.llvm-bin }}" --output-dir "$RUNNER_TEMP/addon" --target-flags "${{ matrix.target_flags }}" --rounds 20
+      - name: Train and build the addon
+        run: python3 -m scripts.pgso.addon build --llvm-bin "${{ steps.tools.outputs.llvm-bin }}" --output-dir "$RUNNER_TEMP/addon" --target-flags "${{ matrix.target_flags }}"
+
+      - name: Test the addon
+        run: |
+          mkdir -p zig-out/lib
+          cp "$RUNNER_TEMP/addon/candidate/libfx.node" zig-out/lib/libfx.node
+          npm run --prefix sdk test:node-napi
+
+      - name: Hold the addon within 10% of the ReleaseSafe build's speed
+        run: python3 -m scripts.pgso.addon measure --control "$RUNNER_TEMP/addon/control/libfx.node" --candidate "$RUNNER_TEMP/addon/candidate/libfx.node" --output-dir "$RUNNER_TEMP/addon-speed"
 
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: module-${{ matrix.platform }}
           path: |
-            ${{ runner.temp }}/addon/diag.json
+            ${{ runner.temp }}/addon/manifest.json
             ${{ runner.temp }}/addon/logs
             ${{ runner.temp }}/addon/profile.profdata
             ${{ runner.temp }}/addon/control/libfx.node
