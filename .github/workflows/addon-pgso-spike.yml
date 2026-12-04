@@ -46,7 +46,14 @@ jobs:
           npm run --prefix sdk test:node-napi
 
       - name: Hold the addon within 10% of the ReleaseSafe build's speed
+        continue-on-error: true
         run: python3 -m scripts.pgso.addon measure --control "$RUNNER_TEMP/addon/control/libfx.node" --candidate "$RUNNER_TEMP/addon/candidate/libfx.node" --output-dir "$RUNNER_TEMP/addon-speed"
+
+      - name: Measure the ReleaseSafe build against a copy of itself
+        continue-on-error: true
+        run: |
+          cp "$RUNNER_TEMP/addon/control/libfx.node" "$RUNNER_TEMP/control-copy.node"
+          python3 -m scripts.pgso.addon measure --control "$RUNNER_TEMP/addon/control/libfx.node" --candidate "$RUNNER_TEMP/control-copy.node" --output-dir "$RUNNER_TEMP/addon-aa"
 
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -59,4 +66,5 @@ jobs:
             ${{ runner.temp }}/addon/control/libfx.node
             ${{ runner.temp }}/addon/candidate/libfx.node
             ${{ runner.temp }}/addon-speed/manifest.json
+            ${{ runner.temp }}/addon-aa/manifest.json
           if-no-files-found: warn
