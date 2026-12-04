@@ -13,10 +13,8 @@ sys.path.insert(0, str(ROOT))
 from scripts.pgso import addon  # noqa: E402
 
 VARIANTS = {
-    "final": {"use": addon.USE_FLAGS, "size": addon.SIZE_PASSES},
-    "no-size": {"use": addon.USE_FLAGS, "size": ()},
-    "cutoff-990": {"use": tuple(f.replace("600000", "990000") for f in addon.USE_FLAGS), "size": addon.SIZE_PASSES},
-    "plain-o3": {"use": ("-passes=default<O3>",), "size": (), "no_profile": True},
+    "final-llc-o3": {"use": addon.USE_FLAGS, "size": addon.SIZE_PASSES, "llc": ("-O=3",)},
+    "plain-o3-llc-o3": {"use": ("-passes=default<O3>",), "size": (), "no_profile": True, "llc": ("-O=3",)},
 }
 
 
@@ -33,8 +31,13 @@ def build_variant(tools, paths, compile_argv, name, spec):
         out = folder / f"{step}.bc"
         addon._ir_size(tools, paths, step, current, out)
         current = out
+    if spec["size"]:
+        out = folder / "cleaned.bc"
+        addon._run(tools, (tools.llvm("opt"), "-passes=globaldce,verify", current, "-o", out), paths, f"{name}-cleanup")
+        current = out
     obj = folder / "c.o"
-    addon.compile_object(tools, paths, current, obj, addon.CODEGEN_FLAGS, f"{name}-object")
+    # compile_object passes -O=2 first; a later -O wins.
+    addon.compile_object(tools, paths, current, obj, (*addon.CODEGEN_FLAGS, *spec.get("llc", ())), f"{name}-object")
     addon.run_checked(addon.link_argv(compile_argv, obj, folder / "libfx.node"), cwd=addon.REPO_ROOT, env=None,
                       timeout_s=900, log_path=paths.logs / f"{name}-link.json", require_empty_stderr=True)
     for item in folder.glob("*.bc"):
