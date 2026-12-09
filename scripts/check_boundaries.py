@@ -383,7 +383,7 @@ ACTS = (
     r"Allocator",
 )
 
-RULES: dict[str, tuple[FrontDoor | OwnImports | NoReach | Scan | CallScan | NameFrontDoor | StartDoor, ...]] = {
+RULES: dict[str, tuple[FrontDoor | OwnImports | NoReach | Scan | CallScan | NameFrontDoor | StartDoor | FieldSwitchScan, ...]] = {
     "agents": (
         FrontDoor("src/core/agents", "agents.zig", "Only src/core/agents/agents.zig may be imported from outside the agents folder:"),
         NoReach(
