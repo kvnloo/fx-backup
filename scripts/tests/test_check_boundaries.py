@@ -11,6 +11,7 @@ import pathlib
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -2644,6 +2645,35 @@ class ResolveWalkTests(unittest.TestCase):
         self.assertIn(f'src/tools/run.zig:{first}: _ = try p69.spawn(io, .{{ .argv = &.{{"x"}} }});'.encode(), result.stderr)
         self.assertIn(f'src/tools/run.zig:{first + 1}: _ = try std.process.run(gpa, io, .{{ .argv = &.{{"x"}} }});'.encode(), result.stderr)
         self.assertNotIn(f"src/tools/run.zig:{first + 2}:".encode(), result.stderr)
+
+
+def peak_kilobytes(command: list[str]) -> int:
+    """The most memory the child `command` held, in KB."""
+    child = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    _pid, status, usage = os.wait4(child.pid, 0)
+    child.returncode = os.waitstatus_to_exitcode(status)
+    assert child.returncode == 0, command
+    # Linux counts KB, macOS bytes.
+    return usage.ru_maxrss // 1024 if sys.platform == "darwin" else usage.ru_maxrss
+
+
+class ResolveMemoryTests(unittest.TestCase):
+    """Source.resolve reuses one visited set and one field list for a file
+    (#5518's review), so a file that names one long chain many times holds
+    about as much memory as one that names it once."""
+
+    def test_a_long_chain_named_many_times_holds_no_more_memory(self) -> None:
+        tool = str(zig_facts.tool())
+        chain = 'const std = @import("std");\nconst p0 = std.process;\n' + "".join(f"const p{i} = p{i - 1};\n" for i in range(1, 2000))
+        peaks = []
+        with tempfile.TemporaryDirectory() as folder:
+            for calls in (1, 1000):
+                path = pathlib.Path(folder) / f"calls_{calls}.zig"
+                path.write_text(chain + "fn f(io: std.Io) !void {\n" + "    _ = try p1999.spawn(io, .{});\n" * calls + "}\n")
+                listing = pathlib.Path(folder) / f"calls_{calls}.list"
+                listing.write_bytes(path.name.encode() + b"\0")
+                peaks.append(peak_kilobytes([tool, folder, str(listing), str(pathlib.Path(folder) / f"calls_{calls}.out")]))
+        self.assertLess(peaks[1] - peaks[0], 16 * 1024, peaks)
 
 
 if __name__ == "__main__":
