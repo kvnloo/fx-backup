@@ -10837,7 +10837,7 @@ fn giveTestSteering(agent: *agents.Agent) !void {
 }
 
 test "once the person decides to exit, the running turn takes no queued prompt before the exit counts it" {
-    const Gesture = enum { quit_command, ctrl_c_twice, ctrl_d };
+    const Gesture = enum { quit_command, exit_word, ctrl_c_twice, ctrl_d };
     for (std.enums.values(Gesture)) |gesture| {
         errdefer std.debug.print("gesture: {s}\n", .{@tagName(gesture)});
         var fixture: NullSinkApp = undefined;
@@ -10852,6 +10852,7 @@ test "once the person decides to exit, the running turn takes no queued prompt b
 
         switch (gesture) {
             .quit_command => for ("/quit\r") |byte| try app.handleTerminalInputByte(byte),
+            .exit_word => for ("exit\r") |byte| try app.handleTerminalInputByte(byte),
             .ctrl_c_twice => for ([_]u8{ ctrl_c_byte, ctrl_c_byte }) |byte| try app.handleTerminalInputByte(byte),
             .ctrl_d => try app.handleTerminalInputByte(ctrl_d_byte),
         }

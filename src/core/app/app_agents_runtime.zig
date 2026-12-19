@@ -4608,7 +4608,7 @@ pub fn Runtime(comptime App: type) type {
             return dropped;
         }
 
-        /// The person decided to exit: `/quit` or `/exit`, a second Ctrl+C, Ctrl+D, or `/close` of the last
+        /// The person decided to exit: `/quit` or `/exit`, bare `exit`, a second Ctrl+C, Ctrl+D, or `/close` of the last
         /// instance. Asks for the resume line on `agent`'s session, closes every agent's queue, so no turn takes a
         /// queued prompt before the exit counts them (`closeQueuesForExit`), and ends the loop.
         pub fn decideExit(app: *App, agent: *AppAgent) void {

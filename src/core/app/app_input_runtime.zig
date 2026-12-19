@@ -25065,6 +25065,44 @@ test "app_input_runtime submit resolves slash completion through core command sp
     try std.testing.expect(app.shell.render_requests.hasReason(.footer));
 }
 
+test "app_input_runtime submit treats bare exit as the quit command" {
+    const alloc = std.testing.allocator;
+    var app = FakeSubmitApp{ .alloc = alloc };
+    defer app.deinit();
+
+    try app.input_runtime.edit_state.input.appendSlice(alloc, " \texit\r\n");
+    app.input_runtime.edit_state.cursor = app.input_runtime.edit_state.input.items.len;
+    app.upgrader.restart = .waiting;
+
+    try Runtime(FakeSubmitApp).submit(&app, 100);
+
+    try std.testing.expectEqualStrings("/exit", app.last_command.?);
+    try std.testing.expect(app.last_prompt == null);
+    try std.testing.expect(app.agent().submission.pending == null);
+    try std.testing.expectEqual(@as(usize, 0), app.queue_accept_count);
+    try std.testing.expectEqual(@as(usize, 0), app.input_runtime.edit_state.input.items.len);
+    try std.testing.expectEqual(@as(usize, 0), app.input_runtime.entities.pasted_blocks.items.len);
+    try std.testing.expect(app.shell.render_requests.hasReason(.footer));
+    try std.testing.expectEqual(auto_upgrade.RestartWait.waiting, app.upgrader.restart);
+}
+
+test "app_input_runtime submit keeps prompts that are not bare exit" {
+    const alloc = std.testing.allocator;
+    for ([_][]const u8{ "exit now", "Exit" }) |word| {
+        var app = FakeSubmitApp{ .alloc = alloc };
+        defer app.deinit();
+
+        try app.input_runtime.edit_state.input.appendSlice(alloc, word);
+        app.input_runtime.edit_state.cursor = app.input_runtime.edit_state.input.items.len;
+
+        try Runtime(FakeSubmitApp).submit(&app, 100);
+
+        try std.testing.expect(app.last_command == null);
+        const sent = app.last_prompt orelse app.agent().submission.pending.?.draft.prompt;
+        try std.testing.expectEqualStrings(word, sent);
+    }
+}
+
 test "app_input_runtime submit sends a prompt at once while the upgrade restart waits, and puts the restart off until idle" {
     const alloc = std.testing.allocator;
     var app = FakeSubmitApp{ .alloc = alloc };

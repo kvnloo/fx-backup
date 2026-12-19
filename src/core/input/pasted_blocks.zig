@@ -116,6 +116,38 @@ pub fn expandsToBlank(text: []const u8, blocks: []const PastedBlock) bool {
     return true;
 }
 
+/// Whether `text` with its registered pastes expanded equals `literal` after
+/// trimming surrounding blanks (space, tab, CR, LF). It allocates nothing.
+pub fn expandsToTrimmedLiteral(text: []const u8, blocks: []const PastedBlock, literal: []const u8) bool {
+    const blank = " \t\r\n";
+    var matched: usize = 0;
+    var started = false;
+    var i: usize = 0;
+    while (i < text.len) {
+        var segment: []const u8 = undefined;
+        if (registeredBlockStartingAt(text, blocks, i)) |block| {
+            segment = block.text;
+            i = block.span.raw_end;
+        } else {
+            segment = text[i .. i + 1];
+            i += 1;
+        }
+        for (segment) |byte| {
+            if (!started) {
+                if (std.mem.findScalar(u8, blank, byte) != null) continue;
+                started = true;
+            }
+            if (matched < literal.len and byte == literal[matched]) {
+                matched += 1;
+                continue;
+            }
+            if (matched == literal.len and std.mem.findScalar(u8, blank, byte) != null) continue;
+            return false;
+        }
+    }
+    return started and matched == literal.len;
+}
+
 /// Expands registered paste spans fully contained in `[range_start, range_end)`.
 /// The returned text contains only that range.
 pub fn expandRange(
@@ -423,4 +455,31 @@ test "expandsToBlank agrees with the text expand gives" {
     }
     try std.testing.expect(expandsToBlank(" " ++ first ++ " ", blocks.items));
     try std.testing.expect(!expandsToBlank(" " ++ first ++ " " ++ second, blocks.items));
+}
+
+test "expandsToTrimmedLiteral ignores surrounding blanks and expands registered pastes" {
+    const alloc = std.testing.allocator;
+    const placeholder = "[Pasted text #1, 1 line]";
+    var blocks: std.ArrayList(PastedBlock) = .empty;
+    defer deinitBlocks(alloc, &blocks);
+    try blocks.append(alloc, .{
+        .id = 1,
+        .text = try alloc.dupe(u8, "exit"),
+        .line_count = 1,
+        .span = .{ .raw_start = 0, .raw_end = placeholder.len },
+    });
+
+    try std.testing.expect(expandsToTrimmedLiteral("exit", blocks.items[0..0], "exit"));
+    try std.testing.expect(expandsToTrimmedLiteral(" \texit\r\n", blocks.items[0..0], "exit"));
+    try std.testing.expect(expandsToTrimmedLiteral(placeholder, blocks.items, "exit"));
+    const spaced = " " ++ placeholder ++ " ";
+    blocks.items[0].span = .{ .raw_start = 1, .raw_end = 1 + placeholder.len };
+    try std.testing.expect(expandsToTrimmedLiteral(spaced, blocks.items, "exit"));
+    const suffixed = "exit" ++ placeholder;
+    blocks.items[0].span = .{ .raw_start = 4, .raw_end = 4 + placeholder.len };
+    try std.testing.expect(!expandsToTrimmedLiteral(suffixed, blocks.items, "exit"));
+    try std.testing.expect(!expandsToTrimmedLiteral("exit now", blocks.items[0..0], "exit"));
+    try std.testing.expect(!expandsToTrimmedLiteral("Exit", blocks.items[0..0], "exit"));
+    try std.testing.expect(!expandsToTrimmedLiteral("ex it", blocks.items[0..0], "exit"));
+    try std.testing.expect(!expandsToTrimmedLiteral("  ", blocks.items[0..0], "exit"));
 }

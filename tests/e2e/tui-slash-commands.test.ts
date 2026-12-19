@@ -89,6 +89,21 @@ async function launchNoKeyAndWait(record = false): Promise<{
 
 describe.skipIf(TMUX_SKIP)("tui: no-key slash commands", () => {
   test(
+    "typing exit exits the app",
+    async () => {
+      const launched = await launchNoKeyAndWait();
+      session = launched.terminal;
+
+      await session.sendText("exit");
+      expect(await session.waitForSessionEnd(5_000)).toBe(true);
+      expect(session.recordedExitStatus()).toBe(0);
+      expect(readFileSync(launched.stderrPath, "utf8")).toBe("");
+      session = null;
+    },
+    TIMEOUT,
+  );
+
+  test(
     "/compact with no eligible context leaves no transcript notice",
     async () => {
       const launched = await launchNoKeyAndWait(true);

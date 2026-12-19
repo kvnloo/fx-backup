@@ -83,6 +83,8 @@ fn buildPendingPromptDraft(
 pub fn SubmitRuntime(comptime App: type) type {
     return struct {
         const AppAgent = if (@hasField(App, "main_agent")) @FieldType(App, "main_agent") else struct {};
+        const composer_exit_word = "exit";
+        const composer_exit_command = "/exit";
         pub fn request_context_compaction(app: *App, agent: *AppAgent) !void {
             if (agent.submission.compaction_pending) return;
             const observed = agent.worker.compactionActivitySnapshot();
@@ -1040,7 +1042,27 @@ pub fn SubmitRuntime(comptime App: type) type {
             return app.input_runtime.composer_history.claimImageSnapshots(images);
         }
 
+        fn composerIsExitWord(app: *const App) bool {
+            return paste_blocks.expandsToTrimmedLiteral(
+                app.input_runtime.edit_state.input.items,
+                app.input_runtime.entities.pasted_blocks.items,
+                composer_exit_word,
+            );
+        }
+
+        /// Bare `exit` closes fx through the same `/exit` handler and shutdown
+        /// decision as Ctrl+C twice (R2.5). It runs before any pending prompt
+        /// or upgrade restart can hold it.
+        fn exitFromComposer(app: *App) !void {
+            const agent = agents.screenAgentOf(app);
+            try clearComposerKeepingImagePrefix(app, agent, null);
+            app.shell.render_requests.request(.footer);
+            debug_trace.logf("input", "composer_exit_word_submitted", .{});
+            try App.handleCommand(app, composer_exit_command);
+        }
+
         pub fn submit(app: *App, max_prompt_history: usize) !void {
+            if (composerIsExitWord(app)) return exitFromComposer(app);
             // A pending upgrade restart never holds a prompt: it goes out at
             // once, and the restart waits for the next idle moment. Only in
             // the moment after the held turns were let go for the relaunch
