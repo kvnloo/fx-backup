@@ -163,6 +163,7 @@ pub fn collect(
     mcp_issues: []const mcp_health.ConfigurationIssue,
     options: CollectOptions,
 ) !Snapshot {
+    @branchHint(.cold);
     const workspace_root = try io_mod.realpathAlloc(alloc, ".");
     debug_trace.configureFromEnv(alloc, workspace_root);
 

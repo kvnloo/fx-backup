@@ -86,15 +86,23 @@ pub const EventBoundary = struct {
     semantic: bool,
 };
 
+inline fn failManifest(err: anytype) @TypeOf(err)!Manifest {
+    return @errorCast(failManifestDynamic(err));
+}
+
+noinline fn failManifestDynamic(err: anyerror) anyerror!Manifest {
+    return err;
+}
+
 pub fn decodeManifest(alloc: Allocator, bytes: []const u8) !Manifest {
-    if (bytes.len == 0 or bytes.len > manifest_max_bytes) return error.ManifestTooLarge;
+    if (bytes.len == 0 or bytes.len > manifest_max_bytes) return failManifest(error.ManifestTooLarge);
     var parse_scratch: [8192]u8 = undefined;
     var parse_buf: std.heap.BufferFirstAllocator = .init(&parse_scratch, alloc);
     var parsed = std.json.parseFromSlice(std.json.Value, parse_buf.allocator(), bytes, .{
         .parse_numbers = false,
     }) catch |err| switch (err) {
-        error.OutOfMemory => return error.OutOfMemory,
-        else => return error.InvalidManifest,
+        error.OutOfMemory => return failManifest(error.OutOfMemory),
+        else => return failManifest(error.InvalidManifest),
     };
     defer parsed.deinit();
     const root = try exactObject(parsed.value, &.{
@@ -123,7 +131,7 @@ pub fn decodeManifest(alloc: Allocator, bytes: []const u8) !Manifest {
     if (try requireU64(root, "schema_version") != 3 or
         !std.mem.eql(u8, try requireString(root, "storage_format"), "event_log_v1"))
     {
-        return error.InvalidManifest;
+        return failManifest(error.InvalidManifest);
     }
     const id = try dupeString(alloc, root, "id");
     errdefer alloc.free(id);
@@ -133,7 +141,7 @@ pub fn decodeManifest(alloc: Allocator, bytes: []const u8) !Manifest {
     errdefer alloc.free(current);
     const preferences = try parsePreferences(
         alloc,
-        root.get("preferences") orelse return error.InvalidManifest,
+        root.get("preferences") orelse return failManifest(error.InvalidManifest),
     );
     errdefer {
         var owned = preferences;
@@ -149,7 +157,7 @@ pub fn decodeManifest(alloc: Allocator, bytes: []const u8) !Manifest {
         .workspace_root = current,
         .conversation_language = session_codec.parseConversationLanguage(
             try requireString(root, "conversation_language"),
-        ) catch return error.InvalidManifest,
+        ) catch return failManifest(error.InvalidManifest),
         .history_len = try requireU64(root, "history_len"),
         .total_input_tokens = try requireU64(root, "total_input_tokens"),
         .total_output_tokens = try requireU64(root, "total_output_tokens"),
@@ -161,9 +169,9 @@ pub fn decodeManifest(alloc: Allocator, bytes: []const u8) !Manifest {
         .generation_base_seq = try requireU64(root, "generation_base_seq"),
         .generation_base_bytes = try requireU64(root, "generation_base_bytes"),
         .checkpoint_seq = try optionalU64(root.get("checkpoint_seq") orelse
-            return error.InvalidManifest),
+            return failManifest(error.InvalidManifest)),
         .checkpoint_sha256 = try optionalDigest(root.get("checkpoint_sha256") orelse
-            return error.InvalidManifest),
+            return failManifest(error.InvalidManifest)),
         .preferences = preferences,
     };
     try validateManifest(manifest);

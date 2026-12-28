@@ -1,5 +1,6 @@
 const std = @import("std");
 const fmt_rt = @import("../../shared/fmt_rt.zig");
+const mem_utils = @import("../../shared/mem_utils.zig");
 const collections = @import("../../shared/collections.zig");
 const toolbox = @import("../../tooling/toolbox.zig");
 const skill_contract = @import("../../skills/skill_contract.zig");
@@ -1758,7 +1759,7 @@ fn cancelledLabel(call: ToolCall) Allocator.Error![]const u8 {
 
 fn isShellWaitCall(call: ToolCall) Allocator.Error!bool {
     if (!std.mem.eql(u8, call.name, "shell")) return false;
-    var parsed = std.json.parseFromSlice(
+    const parsed = std.json.parseFromSlice(
         std.json.Value,
         tool_dispatch.presentation_scratch_allocator,
         call.arguments_json,
@@ -1767,7 +1768,7 @@ fn isShellWaitCall(call: ToolCall) Allocator.Error!bool {
         error.OutOfMemory => error.OutOfMemory,
         else => false,
     };
-    defer parsed.deinit();
+    defer mem_utils.deinitParsed(parsed);
     const outer = switch (parsed.value) {
         .object => |object| object,
         else => return false,
@@ -2640,7 +2641,7 @@ fn mcpFailureEnvelopeText(
     arena: Allocator,
     safe_result: []const u8,
 ) Allocator.Error!?[]const u8 {
-    var parsed = std.json.parseFromSlice(
+    const parsed = std.json.parseFromSlice(
         std.json.Value,
         tool_dispatch.presentation_scratch_allocator,
         safe_result,
@@ -2649,7 +2650,7 @@ fn mcpFailureEnvelopeText(
         error.OutOfMemory => return error.OutOfMemory,
         else => return null,
     };
-    defer parsed.deinit();
+    defer mem_utils.deinitParsed(parsed);
     const envelope = switch (parsed.value) {
         .object => |object| object,
         else => return null,
@@ -2690,8 +2691,8 @@ fn commandArtifactHandle(
     command_result_json: ?[]const u8,
 ) !?[]const u8 {
     const json = command_result_json orelse return null;
-    var parsed = try std.json.parseFromSlice(std.json.Value, tool_dispatch.presentation_scratch_allocator, json, .{});
-    defer parsed.deinit();
+    const parsed = try std.json.parseFromSlice(std.json.Value, tool_dispatch.presentation_scratch_allocator, json, .{});
+    defer mem_utils.deinitParsed(parsed);
     const object = switch (parsed.value) {
         .object => |value| value,
         else => return null,

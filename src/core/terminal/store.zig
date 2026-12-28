@@ -1,5 +1,7 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const fmt_rt = @import("../shared/fmt_rt.zig");
+const mem_utils = @import("../shared/mem_utils.zig");
 const testing_allocator = @import("../shared/testing_allocator.zig");
 const contracts = @import("contracts.zig");
 const operation = @import("operation.zig");
@@ -921,7 +923,7 @@ pub const ProfileStore = struct {
                 &capability,
                 terminal_id,
             ) catch continue;
-            defer authority.deinit();
+            defer mem_utils.deinitParsed(authority);
             if (!owner_catalog_scope_matches(
                 claim.principal,
                 authority.value.grant.principal,
@@ -1849,7 +1851,7 @@ fn record_wire(record: Record) RecordWire {
 
 fn render_json(alloc: Allocator, value: anytype) ![]u8 {
     var out: std.Io.Writer.Allocating = .init(alloc);
-    defer out.deinit();
+    defer mem_utils.deinit_writer_allocating(&out);
     text_utils.writeJsonCompact(value, &out.writer) catch
         return error.OutOfMemory;
     out.writer.writeByte('\n') catch return error.OutOfMemory;
@@ -1932,7 +1934,7 @@ fn clone_record(alloc: Allocator, wire: RecordWire) Allocator.Error!Record {
 }
 
 fn parse_record(alloc: Allocator, bytes: []const u8) !Record {
-    var parsed = json_decode.parseFromSlice(
+    const parsed = json_decode.parseFromSlice(
         RecordWire,
         alloc,
         bytes,
@@ -1941,7 +1943,7 @@ fn parse_record(alloc: Allocator, bytes: []const u8) !Record {
         error.OutOfMemory => return error.OutOfMemory,
         else => return error.InvalidTerminalRecord,
     };
-    defer parsed.deinit();
+    defer mem_utils.deinitParsed(parsed);
     if (parsed.value.schema_version != record_schema_version) {
         return error.UnsupportedTerminalSchema;
     }
@@ -2062,7 +2064,7 @@ fn load_event(
         else => return err,
     };
     defer alloc.free(bytes);
-    var parsed = json_decode.parseFromSlice(
+    const parsed = json_decode.parseFromSlice(
         EventWire,
         alloc,
         bytes,
@@ -2071,7 +2073,7 @@ fn load_event(
         error.OutOfMemory => return error.OutOfMemory,
         else => return error.InvalidDurableEvent,
     };
-    defer parsed.deinit();
+    defer mem_utils.deinitParsed(parsed);
     if (parsed.value.schema_version != event_schema_version or
         parsed.value.event.id != event_id)
     {
@@ -2205,8 +2207,8 @@ fn verify_owner_catalog_claim(
         "catalog-authority-{s}.json",
         .{&key},
     );
-    var authority = try load_owner_catalog_authority(alloc, &capability, name);
-    defer authority.deinit();
+    const authority = try load_owner_catalog_authority(alloc, &capability, name);
+    defer mem_utils.deinitParsed(authority);
     try verify_owner_catalog_authority(authority.value, claim);
 }
 
@@ -2389,8 +2391,8 @@ pub fn loadOrCreateOwnerCatalogClaim(
     defer authority_lock.release();
 
     if (load_owner_catalog_authority(alloc, owner, catalog_authority_name)) |parsed_value| {
-        var parsed = parsed_value;
-        defer parsed.deinit();
+        const parsed = parsed_value;
+        defer mem_utils.deinitParsed(parsed);
         var proof = try read_owner_catalog_proof(alloc, owner, catalog_proof_name);
         defer std.crypto.secureZero(u8, @volatileCast(proof.bytes[0..]));
         const claim = contracts.OwnerCatalogAuthorityClaim{
@@ -2443,7 +2445,7 @@ pub fn reloadOwnerAuthorityClaim(
         return error.PrincipalMismatch;
     }
     const authority = try load_authority(alloc, owner, input.terminal_session_id);
-    defer authority.deinit();
+    defer mem_utils.deinitParsed(authority);
     const principal = authority.value.grant.principal;
     if (!std.mem.eql(u8, principal.profile_user, input.profile_user) or
         !std.mem.eql(u8, principal.durable_session_id, input.durable_session_id) or
@@ -2481,7 +2483,7 @@ fn reloadHumanTakeoverAuthorityClaim(
         return error.PrincipalMismatch;
     }
     const authority = try load_authority(alloc, owner, input.terminal_session_id);
-    defer authority.deinit();
+    defer mem_utils.deinitParsed(authority);
     const principal = authority.value.grant.principal;
     if (!std.mem.eql(u8, principal.profile_user, input.profile_user) or
         !std.mem.eql(u8, principal.durable_session_id, input.durable_session_id) or
@@ -2546,7 +2548,7 @@ fn reloadAuthorityClaim(
         owner,
         input.terminal_session_id,
     );
-    defer authority.deinit();
+    defer mem_utils.deinitParsed(authority);
     if (record.authority_revoked or authority.value.revoked) {
         return failReloadedAuthorityClaim(error.AuthorityRevoked);
     }
@@ -2627,7 +2629,7 @@ pub const DurableSession = struct {
         );
         defer proofs.deinit();
         return create_started(profile, input, &state, &proofs) catch |err| {
-            if (err != error.InjectedCrash) {
+            if ((comptime !builtin.is_test) or err != error.InjectedCrash) {
                 cleanup_partial_start(
                     profile.alloc,
                     &state,
@@ -2737,15 +2739,15 @@ pub const DurableSession = struct {
         );
         errdefer journal.deinit();
         try journal.sync();
-        if (profile.options.fail_at == .after_journal_create) {
+        if (failAt(profile.options, .after_journal_create)) {
             return error.InjectedCrash;
         }
 
         try write_proof(alloc, proofs, input.session_id, input.persistence.proof);
-        if (profile.options.fail_at == .after_proof_write) {
+        if (failAt(profile.options, .after_proof_write)) {
             return error.InjectedCrash;
         }
-        if (profile.options.fail_at == .grant) return error.InjectedFailure;
+        if (failAt(profile.options, .grant)) return error.InjectedFailure;
         try write_authority(
             alloc,
             state,
@@ -2754,10 +2756,10 @@ pub const DurableSession = struct {
             input.persistence.proof,
             false,
         );
-        if (profile.options.fail_at == .after_authority_write) {
+        if (failAt(profile.options, .after_authority_write)) {
             return error.InjectedCrash;
         }
-        if (profile.options.fail_at == .start) return error.InjectedFailure;
+        if (failAt(profile.options, .start)) return error.InjectedFailure;
         try save_record(alloc, state, record);
         return .{
             .profile = profile,
@@ -2926,7 +2928,7 @@ pub const DurableSession = struct {
         defer self.profile.mutex.unlock(zio);
         try self.require_consistent_commit();
         if (bytes.len == 0) return;
-        if (self.profile.options.fail_at == .append) return error.InjectedFailure;
+        if (failAt(self.profile.options, .append)) return error.InjectedFailure;
         const appended_len = std.math.cast(u64, bytes.len) orelse
             return error.CapacityExceeded;
         const reserve = try checkpoint_reserve_bytes(self.record.dimensions);
@@ -3155,7 +3157,7 @@ pub const DurableSession = struct {
             &wrote_in_place,
         ) catch |err| {
             if (replacement) |*file| file.deinit();
-            if (err != error.InjectedCrash) {
+            if ((comptime !builtin.is_test) or err != error.InjectedCrash) {
                 if (err != error.SessionChildCommitIndeterminate) {
                     if (replacement_name) |name| {
                         const capability = self.state_capability() catch |cleanup_err| blk: {
@@ -3264,7 +3266,7 @@ pub const DurableSession = struct {
         if (replacement.* == null) wrote_in_place.* = true;
         try file.writeAll(bytes);
         try file.sync();
-        if (self.profile.options.fail_at == .after_journal_sync) {
+        if (failAt(self.profile.options, .after_journal_sync)) {
             return error.InjectedCrash;
         }
 
@@ -3524,7 +3526,7 @@ pub const DurableSession = struct {
             envelope.applied_cursor,
             self.record.output_cursor,
         ) == .gt) return error.InvalidCheckpoint;
-        if (self.profile.options.fail_at == .checkpoint_replacement) {
+        if (failAt(self.profile.options, .checkpoint_replacement)) {
             return error.InjectedFailure;
         }
         const payload_len = std.math.cast(u64, payload.len) orelse
@@ -3561,7 +3563,7 @@ pub const DurableSession = struct {
             bytes,
         );
         entry.deinit(self.profile.alloc);
-        if (self.profile.options.fail_at == .after_checkpoint_write) {
+        if (failAt(self.profile.options, .after_checkpoint_write)) {
             return error.InjectedCrash;
         }
         const previous_recovery = self.record.screen_recovery;
@@ -3589,7 +3591,7 @@ pub const DurableSession = struct {
             self.record.updated_at_ms = previous_updated_at_ms;
             return err;
         };
-        if (self.profile.options.fail_at == .after_checkpoint_record) {
+        if (failAt(self.profile.options, .after_checkpoint_record)) {
             return error.InjectedCrash;
         }
         try self.retry_checkpoint_cleanup();
@@ -3683,7 +3685,7 @@ pub const DurableSession = struct {
         try self.require_consistent_commit();
         const event_id = self.record.next_event_id;
         try self.write_event_locked(kind, now_ms);
-        if (self.profile.options.fail_at == .after_event_write) {
+        if (failAt(self.profile.options, .after_event_write)) {
             return error.InjectedCrash;
         }
         const previous_updated_at_ms = self.record.updated_at_ms;
@@ -3767,7 +3769,7 @@ pub const DurableSession = struct {
             return;
         }
         if (event_id >= self.record.next_event_id) return error.UnknownEventId;
-        if (self.profile.options.fail_at == .acknowledgement) {
+        if (failAt(self.profile.options, .acknowledgement)) {
             return error.InjectedFailure;
         }
         const previous_acknowledged = self.record.acknowledged_event_id;
@@ -3783,7 +3785,7 @@ pub const DurableSession = struct {
             self.record.updated_at_ms = previous_updated_at_ms;
             return err;
         };
-        if (self.profile.options.fail_at == .after_acknowledgement_record) {
+        if (failAt(self.profile.options, .after_acknowledgement_record)) {
             return error.InjectedCrash;
         }
         try self.retry_event_cleanup_locked();
@@ -3951,7 +3953,7 @@ pub const DurableSession = struct {
         defer self.profile.mutex.unlock(zio);
         try self.reject_close_intent_locked();
         try termination.validate();
-        if (self.profile.options.fail_at == .finalization) {
+        if (failAt(self.profile.options, .finalization)) {
             return error.InjectedFailure;
         }
         const previous_lifecycle = self.record.lifecycle;
@@ -4005,7 +4007,7 @@ pub const DurableSession = struct {
         self.profile.mutex.lockUncancelable(zio);
         defer self.profile.mutex.unlock(zio);
         try self.reject_close_intent_locked();
-        if (self.profile.options.fail_at == .finalization) {
+        if (failAt(self.profile.options, .finalization)) {
             return error.InjectedFailure;
         }
         defer self.release_completed_handles_locked();
@@ -4043,13 +4045,13 @@ pub const DurableSession = struct {
             try self.persist_attention_locked(.{}, now_ms);
             return;
         }
-        if (self.profile.options.fail_at == .revoke) return error.InjectedFailure;
+        if (failAt(self.profile.options, .revoke)) return error.InjectedFailure;
         const authority = try load_authority(
             self.profile.alloc,
             try self.state_capability(),
             self.record.session_id,
         );
-        defer authority.deinit();
+        defer mem_utils.deinitParsed(authority);
         const next_generation = try self.record.authority_generation.next();
         const previous_generation = self.record.authority_generation;
         const previous_revoked = self.record.authority_revoked;
@@ -4067,7 +4069,7 @@ pub const DurableSession = struct {
             .{ .bytes = @splat(1) },
             true,
         );
-        if (self.profile.options.fail_at == .after_authority_write) {
+        if (failAt(self.profile.options, .after_authority_write)) {
             return error.InjectedCrash;
         }
         self.record.authority_generation = next_generation;
@@ -4109,13 +4111,13 @@ pub const DurableSession = struct {
         const capability = self.state_capability() catch |err| {
             return .{ .previous = err };
         };
-        var existing = load_close_transaction(
+        const existing = load_close_transaction(
             self.profile.alloc,
             capability,
             self.record.session_id,
         ) catch |err| return .{ .indeterminate = err };
-        if (existing) |*transaction| {
-            defer transaction.deinit();
+        if (existing) |transaction| {
+            defer mem_utils.deinitParsed(transaction);
             const expected = transaction.value.initiator_verifier orelse
                 return .{ .previous = error.AuthorityRevoked };
             const actual = close_initiator_verifier(claim);
@@ -4134,7 +4136,7 @@ pub const DurableSession = struct {
         _ = self.authorize_locked(claim, .close) catch |err| {
             return .{ .previous = err };
         };
-        if (self.profile.options.fail_at == .close) {
+        if (failAt(self.profile.options, .close)) {
             return .{ .previous = error.InjectedFailure };
         }
         const authority_generation = self.record.authority_generation.next() catch |err| {
@@ -4166,12 +4168,12 @@ pub const DurableSession = struct {
     }
 
     fn reject_close_intent_locked(self: *DurableSession) !void {
-        var transaction = (try load_close_transaction(
+        const transaction = (try load_close_transaction(
             self.profile.alloc,
             try self.state_capability(),
             self.record.session_id,
         )) orelse return;
-        transaction.deinit();
+        mem_utils.deinitParsed(transaction);
         return error.CloseIntentCommitted;
     }
 
@@ -4186,10 +4188,10 @@ pub const DurableSession = struct {
     }
 
     fn reconcile_close_transaction(self: *DurableSession, now_ms: i64) !bool {
-        if (self.profile.options.fail_at == .before_close_recovery_oom) {
+        if (failAt(self.profile.options, .before_close_recovery_oom)) {
             return error.OutOfMemory;
         }
-        if (self.profile.options.fail_at == .before_close_recovery_capability) {
+        if (failAt(self.profile.options, .before_close_recovery_capability)) {
             return error.PrivateStatePermissionsUnsupported;
         }
         const zio = io_mod.getIo();
@@ -4209,7 +4211,7 @@ pub const DurableSession = struct {
             capability,
             self.record.session_id,
         )) orelse return false;
-        defer parsed.deinit();
+        defer mem_utils.deinitParsed(parsed);
         try self.reconcile_close_authority_locked(capability, parsed.value);
 
         if (parsed.value.lifecycle_event == null) {
@@ -4274,12 +4276,12 @@ pub const DurableSession = struct {
         self.profile.mutex.lockUncancelable(zio);
         defer self.profile.mutex.unlock(zio);
         const capability = try self.state_capability();
-        var authority = try load_authority(
+        const authority = try load_authority(
             self.profile.alloc,
             capability,
             self.record.session_id,
         );
-        defer authority.deinit();
+        defer mem_utils.deinitParsed(authority);
         try validate_recovery_principal(&self.record, &authority.value);
         const current_generation = @max(
             self.record.authority_generation.value,
@@ -4313,12 +4315,12 @@ pub const DurableSession = struct {
         const zio = io_mod.getIo();
         self.profile.mutex.lockUncancelable(zio);
         defer self.profile.mutex.unlock(zio);
-        var transaction = try load_close_transaction(
+        const transaction = try load_close_transaction(
             self.profile.alloc,
             try self.open_state_capability(),
             self.record.session_id,
         );
-        defer if (transaction) |*value| value.deinit();
+        defer if (transaction) |value| mem_utils.deinitParsed(value);
         return transaction != null;
     }
 
@@ -4327,12 +4329,12 @@ pub const DurableSession = struct {
         capability: *session_child_store.SessionChildCapability,
         transaction: CloseTransaction,
     ) !void {
-        var authority = try load_authority(
+        const authority = try load_authority(
             self.profile.alloc,
             capability,
             self.record.session_id,
         );
-        defer authority.deinit();
+        defer mem_utils.deinitParsed(authority);
         try validate_recovery_principal(&self.record, &authority.value);
         if (authority.value.grant.generation.value >
             transaction.authority_generation.value)
@@ -4502,7 +4504,7 @@ pub const DurableSession = struct {
             try self.state_capability(),
             self.record.session_id,
         );
-        defer authority.deinit();
+        defer mem_utils.deinitParsed(authority);
         if (authority.value.revoked or self.record.authority_revoked) {
             return error.AuthorityRevoked;
         }
@@ -4600,7 +4602,7 @@ pub const DurableSession = struct {
         const zio = io_mod.getIo();
         self.profile.mutex.lockUncancelable(zio);
         defer self.profile.mutex.unlock(zio);
-        if (self.profile.options.fail_at == .cancellation) {
+        if (failAt(self.profile.options, .cancellation)) {
             return error.InjectedCancellationPersistenceFailure;
         }
         const authorization = try self.resolve_claim_locked(claim);
@@ -4950,7 +4952,7 @@ pub const DurableSession = struct {
             try self.state_capability(),
             self.record.session_id,
         );
-        defer authority.deinit();
+        defer mem_utils.deinitParsed(authority);
         try validate_recovery_principal(&self.record, &authority.value);
         if (authority.value.grant.generation.value <
             self.record.authority_generation.value)
@@ -5273,7 +5275,7 @@ pub const DurableSession = struct {
             self.record.checkpoint_cleanup_generation = previous_cleanup;
             return err;
         };
-        if (self.profile.options.fail_at == .after_eviction_record) {
+        if (failAt(self.profile.options, .after_eviction_record)) {
             return error.InjectedCrash;
         }
         try self.retry_checkpoint_cleanup();
@@ -5354,7 +5356,7 @@ pub const DurableSession = struct {
             return err;
         };
         alloc.free(previous_files);
-        if (self.profile.options.fail_at == .after_eviction_record) {
+        if (failAt(self.profile.options, .after_eviction_record)) {
             return error.InjectedCrash;
         }
         if (retained.len == 0) {
@@ -5639,7 +5641,7 @@ fn load_owner_catalog_authority(
     defer file.deinit();
     const bytes = try file.readToEnd(alloc, max_record_bytes);
     defer alloc.free(bytes);
-    var parsed = json_decode.parseFromSlice(
+    const parsed = json_decode.parseFromSlice(
         OwnerCatalogAuthorityWire,
         alloc,
         bytes,
@@ -5648,7 +5650,7 @@ fn load_owner_catalog_authority(
         error.OutOfMemory => return error.OutOfMemory,
         else => return error.InvalidAuthorityRecord,
     };
-    errdefer parsed.deinit();
+    errdefer mem_utils.deinitParsed(parsed);
     if (parsed.value.schema_version != owner_catalog_authority_schema_version) {
         return error.TerminalAuthorityRetired;
     }
@@ -5750,7 +5752,7 @@ fn load_authority(
     defer file.deinit();
     const bytes = try file.readToEnd(alloc, max_record_bytes);
     defer alloc.free(bytes);
-    var parsed = json_decode.parseFromSlice(
+    const parsed = json_decode.parseFromSlice(
         AuthorityWire,
         alloc,
         bytes,
@@ -5759,7 +5761,7 @@ fn load_authority(
         error.OutOfMemory => return error.OutOfMemory,
         else => return error.InvalidAuthorityRecord,
     };
-    errdefer parsed.deinit();
+    errdefer mem_utils.deinitParsed(parsed);
     if (parsed.value.schema_version != authority_schema_version) {
         return error.TerminalAuthorityRetired;
     }
@@ -5798,8 +5800,13 @@ fn validate_recovery_authority(
     }
 }
 
-fn closeFailureAt(profile: *ProfileStore, point: FailurePoint) bool {
-    return profile.options.fail_at == point;
+inline fn failAt(options: Options, point: FailurePoint) bool {
+    return (comptime builtin.is_test) and options.fail_at == point;
+}
+
+inline fn closeFailureAt(profile: *ProfileStore, point: FailurePoint) bool {
+    if (comptime !builtin.is_test) return false;
+    return failAt(profile.options, point);
 }
 
 fn write_close_transaction(
@@ -5841,7 +5848,7 @@ fn load_close_transaction(
     defer file.deinit();
     const bytes = try file.readToEnd(alloc, max_event_bytes);
     defer alloc.free(bytes);
-    var parsed = json_decode.parseFromSlice(
+    const parsed = json_decode.parseFromSlice(
         CloseTransaction,
         alloc,
         bytes,
@@ -5850,7 +5857,7 @@ fn load_close_transaction(
         error.OutOfMemory => return error.OutOfMemory,
         else => return error.InvalidCloseTransaction,
     };
-    errdefer parsed.deinit();
+    errdefer mem_utils.deinitParsed(parsed);
     parsed.value.validate() catch return error.InvalidCloseTransaction;
     return parsed;
 }

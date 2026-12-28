@@ -234,6 +234,30 @@ pub fn loadConversationRecoveryCheckpoint(
     };
 }
 
+inline fn failDurableState(err: anytype) @TypeOf(err)!session_codec.DurableSessionState {
+    return @errorCast(failDurableStateDynamic(err));
+}
+
+noinline fn failDurableStateDynamic(err: anyerror) anyerror!session_codec.DurableSessionState {
+    return err;
+}
+
+inline fn failOptDurableState(err: anytype) @TypeOf(err)!?session_codec.DurableSessionState {
+    return @errorCast(failOptDurableStateDynamic(err));
+}
+
+noinline fn failOptDurableStateDynamic(err: anyerror) anyerror!?session_codec.DurableSessionState {
+    return err;
+}
+
+inline fn failHistoryTurn(err: anytype) @TypeOf(err)!session.HistoryTurn {
+    return @errorCast(failHistoryTurnDynamic(err));
+}
+
+noinline fn failHistoryTurnDynamic(err: anyerror) anyerror!session.HistoryTurn {
+    return err;
+}
+
 fn loadConversationStateIfPresent(
     alloc: Allocator,
     dir: *io_mod.VerifiedDir,
@@ -276,7 +300,7 @@ fn load_conversation_state_at_boundary(
     var metadata = try session_codec.decodeSessionMetadata(alloc, metadata_bytes);
     defer metadata.deinit();
     if (!std.mem.eql(u8, metadata.value.id, expected_session_id)) {
-        return error.InvalidSessionMetadata;
+        return failOptDurableState(error.InvalidSessionMetadata);
     }
     var conversation_seq: u64 = 0;
     var open_work_id: ?[]u8 = null;
@@ -344,10 +368,10 @@ fn load_conversation_state_at_boundary(
     errdefer mem_utils.free(alloc, model);
     const language = session.ConversationLanguage.fromSlice(
         metadata.value.conversation_language,
-    ) catch return error.InvalidSessionMetadata;
+    ) catch return failOptDurableState(error.InvalidSessionMetadata);
     const provider = metadata.value.provider;
     const effort = types.ReasoningEffort.parse(metadata.value.effort) orelse
-        return error.InvalidSessionMetadata;
+        return failOptDurableState(error.InvalidSessionMetadata);
     return .{
         .id = id,
         .origin_workspace_root = origin,
@@ -1741,7 +1765,7 @@ pub const ConversationTurnBuilder = struct {
         completed: session_event.ConversationTurnCompleted,
     ) !session.HistoryTurn {
         if (self.user == null or self.calls.items.len != 0 or self.results.items.len != 0) {
-            return error.InvalidConversationFrame;
+            return failHistoryTurn(error.InvalidConversationFrame);
         }
         const assistant = if (self.pending_assistant) |text|
             text
@@ -1773,7 +1797,7 @@ pub const ConversationTurnBuilder = struct {
         value: session_event.ConversationInterruption,
     ) !session.HistoryTurn {
         if (self.user == null or self.results.items.len != 0 or self.calls.items.len > 1) {
-            return error.InvalidConversationFrame;
+            return failHistoryTurn(error.InvalidConversationFrame);
         }
         if (self.calls.items.len == 0) try self.finishStandalone();
         const tool_call = if (self.calls.items.len == 1)
@@ -1804,7 +1828,7 @@ pub const ConversationTurnBuilder = struct {
                     value.command_replay_bytes.?,
                 ) orelse {
                     self.alloc.free(owned_handle);
-                    return error.ConversationSizeOverflow;
+                    return failHistoryTurn(error.ConversationSizeOverflow);
                 },
             } };
         } else null;
@@ -2600,13 +2624,13 @@ pub const Root = struct {
         alloc: Allocator,
         session_id: []const u8,
     ) !session_codec.DurableSessionState {
-        if (self.sessions == null) return error.SessionNotFound;
+        if (self.sessions == null) return failDurableState(error.SessionNotFound);
         var session_dir = openSessionDir(
             &self.sessions.?,
             session_id,
             .read_only,
         ) catch |err| switch (err) {
-            error.FileNotFound => return error.SessionNotFound,
+            error.FileNotFound => return failDurableState(error.SessionNotFound),
             else => return err,
         };
         defer session_dir.close();
@@ -2614,7 +2638,7 @@ pub const Root = struct {
             alloc,
             &session_dir,
             session_id,
-        )) orelse error.SessionMigrationRequired;
+        )) orelse return failDurableState(error.SessionMigrationRequired);
     }
 
     /// Reads the child identity a legacy session records in its first event,
